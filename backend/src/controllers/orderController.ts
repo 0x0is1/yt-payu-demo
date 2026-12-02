@@ -1,10 +1,10 @@
-import { orderRepository } from '../repositories/orderRepository';
-import { calculatePricing } from '../services/taxEngine';
 import { generateOrderSchema } from '../validators/schemas';
-import { notificationService } from '../services/notificationService';
+import { orderLifecycleSaga } from '../sagas/orderLifecycleSaga';
+import { orderQueryService } from '../services/checkoutService';
+import { SagaDomainError } from '../sagas/sagaOrchestrator';
 
 export async function getNextOrderIdHandler() {
-  const nextOrderId = await orderRepository.getNextOrderId();
+  const nextOrderId = await orderQueryService.getNextOrderId();
   return { success: true, nextOrderId };
 }
 
@@ -15,115 +15,81 @@ export async function generateLinkHandler({ body, set }: { body: any; set: any; 
     return { success: false, errors: parseResult.error.flatten() };
   }
 
-  const data = parseResult.data;
-  const orderId = (data.orderId && data.orderId.trim()) ? data.orderId.trim() : await orderRepository.getNextOrderId();
-  const identifierId = `pay_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
-
-  const pricing = calculatePricing({
-    baseAmount: data.baseAmount,
-    isFreeTrial: data.isFreeTrial,
-    customerState: data.state,
-    customerCountry: data.country,
-    isForeign: data.country?.toLowerCase() !== 'india' && data.country !== undefined,
-  });
-
-  const expiresAt = data.expiryMinutes > 0 ? new Date(Date.now() + data.expiryMinutes * 60 * 1000) : null;
-
-  const newOrder = await orderRepository.createOrder({
-    id: orderId,
-    identifierId,
-    baseAmount: pricing.baseAmount,
-    programDuration: data.programDuration,
-    isFreeTrial: data.isFreeTrial,
-    gstRate: pricing.gstRate,
-    cgst: pricing.cgst,
-    sgst: pricing.sgst,
-    igst: pricing.igst,
-    totalAmount: pricing.totalAmount,
-    customerName: data.customerName,
-    customerEmail: data.customerEmail,
-    customerPhone: data.customerPhone,
-    addressLine: data.addressLine,
-    city: data.city,
-    state: data.state,
-    country: data.country,
-    isForeign: pricing.isForeign,
-    nationality: data.nationality,
-    expiresAt,
-  });
-
-  notificationService.broadcast({
-    event: 'ORDER_CREATED',
-    orderId: newOrder.id,
-    identifierId: newOrder.identifierId,
-    amount: newOrder.totalAmount,
-    customerName: newOrder.customerName,
-    timestamp: new Date().toISOString(),
-  });
-
-  const checkoutBaseUrl = process.env.CHECKOUT_URL || 'http://localhost:3001';
-  const paymentLink = `${checkoutBaseUrl}/pay/${identifierId}`;
-
+  const result = await orderLifecycleSaga.createOrderLink(parseResult.data);
   return {
     success: true,
-    order: newOrder,
-    pricing,
-    paymentLink,
+    order: result.order,
+    pricing: result.pricing,
+    paymentLink: result.paymentLink,
   };
 }
 
 export async function lookupOrderHandler({ params, set }: { params: { identifierId: string }; set: any }) {
-  const order = await orderRepository.findByIdentifier(params.identifierId);
-  if (!order) {
-    set.status = 404;
-    return { success: false, error: 'Order not found' };
-  }
-
-  const isExpired = order.expiresAt ? new Date(order.expiresAt).getTime() < Date.now() : false;
-  if (isExpired && order.status === 'pending') {
+  try {
+    const result = await orderQueryService.lookupByIdentifier(params.identifierId);
     return {
       success: true,
-      order: {
-        ...order,
-        status: 'expired',
-      },
-      isExpired: true,
+      order: result.order,
+      isExpired: result.isExpired,
     };
+  } catch (err: any) {
+    if (err instanceof SagaDomainError) {
+      set.status = err.statusCode;
+      return { success: false, error: err.message };
+    }
+    set.status = 500;
+    return { success: false, error: err?.message || 'Failed to lookup order' };
   }
-
-  return {
-    success: true,
-    order,
-    isExpired: false,
-  };
 }
 
 export async function listOrdersHandler() {
-  const ordersList = await orderRepository.findAll();
+  const ordersList = await orderQueryService.listAllOrders();
   return {
     success: true,
     orders: ordersList,
   };
 }
 
-export async function retryOrderHandler({ params, body, set }: { params: { id: string }; body: any; set: any }) {
-  const additionalMinutes = body?.expiryMinutes ? Number(body.expiryMinutes) : 1440;
-  const retried = await orderRepository.retryOrder(params.id, additionalMinutes);
-  if (!retried) {
-    set.status = 404;
-    return { success: false, error: 'Order not found' };
+export async function getOrderDetailHandler({ params, set }: { params: { id: string }; set: any }) {
+  try {
+    const detail = await orderQueryService.getOrderDetail(params.id);
+    return {
+      success: true,
+      order: detail.order,
+      sagas: detail.sagas,
+    };
+  } catch (err: any) {
+    if (err instanceof SagaDomainError) {
+      set.status = err.statusCode;
+      return { success: false, error: err.message };
+    }
+    set.status = 500;
+    return { success: false, error: err?.message || 'Failed to load order detail' };
   }
+}
 
-  notificationService.broadcast({
-    event: 'ORDER_RETRIED',
-    orderId: retried.id,
-    identifierId: retried.identifierId,
-    amount: retried.totalAmount,
-    timestamp: new Date().toISOString(),
-  });
-
+export async function listOrderSagasHandler({ params }: { params: { orderId: string } }) {
+  const sagas = await orderQueryService.getOrderSagas(params.orderId);
   return {
     success: true,
-    order: retried,
+    sagas,
   };
+}
+
+export async function retryOrderHandler({ params, body, set }: { params: { id: string }; body: any; set: any }) {
+  try {
+    const additionalMinutes = body?.expiryMinutes ? Number(body.expiryMinutes) : 1440;
+    const retried = await orderLifecycleSaga.retryOrder(params.id, additionalMinutes);
+    return {
+      success: true,
+      order: retried,
+    };
+  } catch (err: any) {
+    if (err instanceof SagaDomainError) {
+      set.status = err.statusCode;
+      return { success: false, error: err.message };
+    }
+    set.status = 500;
+    return { success: false, error: err?.message || 'Failed to retry order' };
+  }
 }

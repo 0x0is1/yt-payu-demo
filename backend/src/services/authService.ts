@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { adminAuth, isFirebaseEmulator } from '../lib/firebaseAdmin';
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@payflow.internal';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'AdminPassword123!';
@@ -84,3 +85,38 @@ export function verifyAdminToken(tokenString: string): AdminUser | null {
   }
 }
 
+export async function verifyBearerAdminToken(tokenString: string): Promise<AdminUser | null> {
+  if (!tokenString || typeof tokenString !== 'string') {
+    return null;
+  }
+
+  const jwtUser = verifyAdminToken(tokenString);
+  if (jwtUser && jwtUser.role === 'admin') {
+    return jwtUser;
+  }
+
+  const firebaseConfigured =
+    isFirebaseEmulator || Boolean(process.env.FIREBASE_SERVICE_ACCOUNT || process.env.FIREBASE_PROJECT_ID);
+
+  if (!firebaseConfigured) {
+    return null;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(tokenString);
+    const email = (decoded.email || '').trim().toLowerCase();
+    const isAdminClaim = decoded.role === 'admin' || email === ADMIN_EMAIL.trim().toLowerCase();
+    if (!isAdminClaim) {
+      return null;
+    }
+
+    return {
+      id: decoded.uid,
+      email: decoded.email || ADMIN_EMAIL,
+      name: (typeof decoded.name === 'string' && decoded.name) || 'Merchant Administrator',
+      role: 'admin',
+    };
+  } catch {
+    return null;
+  }
+}

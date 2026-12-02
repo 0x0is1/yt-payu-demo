@@ -8,7 +8,7 @@ export async function initializeDatabase() {
       base_amount DOUBLE PRECISION NOT NULL,
       program_duration VARCHAR(64) NOT NULL DEFAULT '1 Month',
       is_free_trial BOOLEAN NOT NULL DEFAULT FALSE,
-      gst_rate DOUBLE PRECISION NOT NULL DEFAULT 18.0,
+      gst_rate DOUBLE PRECISION NOT NULL DEFAULT 5.0,
       cgst DOUBLE PRECISION NOT NULL DEFAULT 0,
       sgst DOUBLE PRECISION NOT NULL DEFAULT 0,
       igst DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -67,7 +67,31 @@ export async function initializeDatabase() {
       rzp_key_id TEXT NOT NULL DEFAULT 'rzp_test_2xGYyaqTbp0HNw',
       rzp_key_secret TEXT NOT NULL DEFAULT 'Bj7via42B9PX6GS38kQM6fVq',
       rzp_webhook_secret TEXT NOT NULL DEFAULT 'rzp_test_whsec_987654321',
-      default_gst_rate DOUBLE PRECISION NOT NULL DEFAULT 18.0,
+      default_gst_rate DOUBLE PRECISION NOT NULL DEFAULT 5.0,
+      updated_at TIMESTAMP NOT NULL
+    );
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS order_sequences (
+      id VARCHAR(32) PRIMARY KEY,
+      next_seq INTEGER NOT NULL DEFAULT 1,
+      updated_at TIMESTAMP NOT NULL
+    );
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS saga_executions (
+      id VARCHAR(64) PRIMARY KEY,
+      order_id VARCHAR(64),
+      saga_type VARCHAR(64) NOT NULL,
+      idempotency_key VARCHAR(128) NOT NULL UNIQUE,
+      status VARCHAR(32) NOT NULL,
+      current_step VARCHAR(64) NOT NULL,
+      payload TEXT,
+      error_message TEXT,
+      compensated_at TIMESTAMP,
+      created_at TIMESTAMP NOT NULL,
       updated_at TIMESTAMP NOT NULL
     );
   `;
@@ -78,9 +102,21 @@ export async function initializeDatabase() {
   await client`
     CREATE INDEX IF NOT EXISTS idx_payment_attempts_order ON payment_attempts(order_id);
   `;
+  await client`
+    CREATE INDEX IF NOT EXISTS idx_saga_order ON saga_executions(order_id);
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS idx_saga_idempotency ON saga_executions(idempotency_key);
+  `;
 
   await client`
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS rzp_order_id TEXT;
+  `;
+  await client`
+    ALTER TABLE orders ALTER COLUMN gst_rate SET DEFAULT 5.0;
+  `;
+  await client`
+    ALTER TABLE merchant_settings ALTER COLUMN default_gst_rate SET DEFAULT 5.0;
   `;
 
   const existingSettings = await client`
@@ -96,8 +132,29 @@ export async function initializeDatabase() {
       ) VALUES (
         'default', 'PayU Merchant Store', 'payu-demo@okhdfcbank', '919876543210', 'HDFC0001234',
         'PayU Merchant Store Private Limited', 'HDFC Bank', 'Karnataka', 'rzp_test_2xGYyaqTbp0HNw',
-        'Bj7via42B9PX6GS38kQM6fVq', 'rzp_test_whsec_987654321', 18.0, NOW()
+        'Bj7via42B9PX6GS38kQM6fVq', 'rzp_test_whsec_987654321', 5.0, NOW()
       );
+    `;
+  }
+
+  const existingSeq = await client`
+    SELECT id FROM order_sequences WHERE id = 'orders' LIMIT 1;
+  `;
+
+  if (existingSeq.length === 0) {
+    const existingOrders = await client`SELECT id FROM orders`;
+    let maxSeq = 0;
+    for (const row of existingOrders) {
+      const match = String(row.id || '').match(/^ORD-(\d+)$/i);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (parsed > maxSeq) maxSeq = parsed;
+      }
+    }
+    await client`
+      INSERT INTO order_sequences (id, next_seq, updated_at)
+      VALUES ('orders', ${maxSeq + 1}, NOW())
+      ON CONFLICT (id) DO NOTHING;
     `;
   }
 }

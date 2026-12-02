@@ -1,20 +1,42 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { useCheckoutSession } from '@/context/CheckoutContext';
+import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { CreditCard, QrCode, Building, Copy, Check, ArrowRight, AlertCircle, Sparkles } from 'lucide-react';
+import {
+  Alert,
+  Box,
+  Group,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  ThemeIcon,
+  Title,
+  UnstyledButton,
+} from '@mantine/core';
+import {
+  IconAlertCircle,
+  IconBuildingBank,
+  IconCheck,
+  IconCopy,
+  IconCreditCard,
+  IconQrcode,
+  IconSparkles,
+} from '@tabler/icons-react';
+import { useCheckoutSession } from '../../../../context/CheckoutContext';
+import { Badge, Button, Card, Notify } from '../../../../components/ui';
+import { neutral } from '../../../../styles/tokens';
 
-function loadRazorpayScript(): Promise<boolean> {
+function loadRazorpayCheckoutScript(): Promise<boolean> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined') return resolve(false);
-    if ((window as any).Razorpay) return resolve(true);
-
+    if (typeof window === 'undefined') {
+      resolve(false);
+      return;
+    }
+    if ((window as any).Razorpay) {
+      resolve(true);
+      return;
+    }
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
     script.async = true;
@@ -24,106 +46,171 @@ function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-export function PaymentMethodSelector() {
+export function PaymentMethodSelector({ onBack }: { onBack: () => void }) {
   const {
     order,
     pricing,
     merchantUpiId,
+    bankAccountName,
     bankAccountNumber,
     bankIfsc,
-    bankAccountName,
     bankName,
     initiateRazorpayPayment,
     verifyRazorpayPayment,
     submitUpiPaid,
     submitBankPaid,
     activateTrial,
+    setStep,
   } = useCheckoutSession();
 
-  const isForeign = Boolean(pricing?.isForeign);
-  const isTrial = Boolean(pricing?.isFreeTrial || order?.isFreeTrial || order?.baseAmount === 0);
-
-  const [selectedMethod, setSelectedMethod] = useState<'upi' | 'bank_transfer' | 'razorpay'>(
+  const isForeign = Boolean(pricing ? pricing.isForeign : order?.isForeign);
+  const [method, setMethod] = useState<'upi' | 'bank_transfer' | 'razorpay'>(
     isForeign ? 'razorpay' : 'upi'
   );
-  const [bankRefId, setBankRefId] = useState<string>('');
-  const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [bankRefInput, setBankRefInput] = useState('');
+  const [busy, setBusy] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
-  const [copiedAccount, setCopiedAccount] = useState(false);
-  const [copiedIfsc, setCopiedIfsc] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const totalAmount = pricing?.totalAmount || order?.totalAmount || 0;
-  const razorpayFee = pricing?.razorpayFee || Math.round(totalAmount * 0.02 * 100) / 100;
-  const razorpayTotal = pricing?.razorpayTotal || Math.round((totalAmount + razorpayFee) * 100) / 100;
-
   useEffect(() => {
-    if (isForeign) {
-      setSelectedMethod('razorpay');
-    } else if (selectedMethod === 'razorpay') {
-      setSelectedMethod('upi');
-    }
+    setMethod(isForeign ? 'razorpay' : 'upi');
   }, [isForeign]);
 
+  const payableAmount = pricing
+    ? pricing.totalAmount
+    : Number(order?.totalAmount || order?.baseAmount || 0);
+  const razorpayFee = pricing ? pricing.razorpayFee : Number(order?.razorpayFee || 0);
+  const razorpayTotal = pricing ? pricing.razorpayTotal : payableAmount + razorpayFee;
+
   useEffect(() => {
-    if (merchantUpiId && totalAmount && !isForeign) {
-      const upiUri = `upi://pay?pa=${merchantUpiId}&pn=PayUDemo&am=${totalAmount.toFixed(2)}&cu=INR&tn=${order?.id || 'OrderPayment'}`;
-      QRCode.toDataURL(upiUri, { width: 200, margin: 1, color: { dark: '#000000', light: '#FFFFFF' } })
-        .then((url) => setQrCodeUrl(url))
-        .catch(() => {});
-    }
-  }, [merchantUpiId, totalAmount, order?.id, isForeign]);
+    if (isForeign || order?.isFreeTrial || !order) return;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(merchantUpiId)}&pn=${encodeURIComponent(bankAccountName)}&am=${payableAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(order.id)}`;
+    QRCode.toDataURL(upiUri, { width: 220, margin: 2 })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [isForeign, order, merchantUpiId, bankAccountName, payableAmount]);
+
+  if (!order) return null;
+
+  if (order.isFreeTrial) {
+    return (
+      <Card padding="lg">
+        <Stack gap="lg" align="center" ta="center" py="md">
+          <ThemeIcon size={56} radius="md" color="amber" variant="filled">
+            <IconSparkles size={28} />
+          </ThemeIcon>
+          <Stack gap={6}>
+            <Badge tone="purple" size="md">
+              Zero-Cost Activation
+            </Badge>
+            <Title order={2} c={neutral.textPrimary} style={{ fontSize: 22 }}>
+              Activate Your Free Trial
+            </Title>
+            <Text size="sm" c={neutral.textMuted} maw={420}>
+              No payment or GST charge applies for this promotional trial period. Click below to activate immediately.
+            </Text>
+          </Stack>
+          {error && (
+            <Alert color="red" variant="light" icon={<IconAlertCircle size={18} />}>
+              {error}
+            </Alert>
+          )}
+          <Button
+            variant="primary"
+            size="md"
+            loading={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              const ok = await activateTrial();
+              setBusy(false);
+              if (!ok) {
+                setError('Could not activate free trial.');
+                Notify.error('Trial activation failed');
+              }
+            }}
+          >
+            Activate Free Trial Now
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            Back to Member Details
+          </Button>
+        </Stack>
+      </Card>
+    );
+  }
 
   const handleCopyUpi = async () => {
     try {
       await navigator.clipboard.writeText(merchantUpiId);
       setCopiedUpi(true);
+      Notify.success('UPI ID copied');
       setTimeout(() => setCopiedUpi(false), 2000);
-    } catch {}
+    } catch {
+      Notify.error('Unable to copy automatically');
+    }
   };
 
-  const handleCopyAccount = async () => {
-    try {
-      await navigator.clipboard.writeText(bankAccountNumber);
-      setCopiedAccount(true);
-      setTimeout(() => setCopiedAccount(false), 2000);
-    } catch {}
+  const handleUpiConfirm = async () => {
+    setBusy(true);
+    setError(null);
+    const ok = await submitUpiPaid();
+    setBusy(false);
+    if (!ok) {
+      setError('Could not record UPI payment claim.');
+      Notify.error('Failed to record UPI payment');
+    }
   };
 
-  const handleCopyIfsc = async () => {
-    try {
-      await navigator.clipboard.writeText(bankIfsc);
-      setCopiedIfsc(true);
-      setTimeout(() => setCopiedIfsc(false), 2000);
-    } catch {}
+  const handleBankConfirm = async () => {
+    setBusy(true);
+    setError(null);
+    const ok = await submitBankPaid(bankRefInput.trim() || undefined);
+    setBusy(false);
+    if (!ok) {
+      setError('Could not record bank transfer claim.');
+      Notify.error('Failed to record bank transfer');
+    }
   };
 
-  const handleRazorpayClick = async () => {
+  const handleRazorpayCheckout = async () => {
+    setBusy(true);
+    setError(null);
     try {
-      setSubmitting(true);
-      setError(null);
       const session = await initiateRazorpayPayment();
-      const isLoaded = await loadRazorpayScript();
+      const isMobileDevice =
+        typeof window !== 'undefined' &&
+        (window.innerWidth < 768 ||
+          /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent));
 
-      if (isLoaded && typeof window !== 'undefined' && (window as any).Razorpay && session.orderId) {
+      if (isMobileDevice && session.paymentLinkUrl) {
+        window.location.href = session.paymentLinkUrl;
+        return;
+      }
+
+      if (session.orderId && session.keyId) {
+        const scriptReady = await loadRazorpayCheckoutScript();
+        if (!scriptReady || !(window as any).Razorpay) {
+          throw new Error('Could not load Razorpay Checkout.js SDK.');
+        }
         const options = {
           key: session.keyId,
-          amount: Math.round((session.amount || razorpayTotal) * 100),
+          amount: session.amount,
           currency: 'INR',
-          name: 'PayU Merchant Store',
-          description: `${order?.programDuration || 'Subscription'} - Order ${order?.id}`,
+          name: bankAccountName,
+          description: `${order.id} — ${order.programDuration || 'Program'}`,
           order_id: session.orderId,
           prefill: {
-            name: order?.customerName || '',
-            email: order?.customerEmail || '',
-            contact: order?.customerPhone || '',
+            name: order.customerName || '',
+            email: order.customerEmail || '',
+            contact: order.customerPhone || '',
           },
           theme: {
-            color: '#D97706',
+            color: '#d97706',
           },
-          handler: async function (response: any) {
-            setSubmitting(false);
+          handler: async (response: any) => {
+            setStep('verifying_payment');
             await verifyRazorpayPayment(
               response.razorpay_payment_id,
               response.razorpay_order_id,
@@ -131,14 +218,14 @@ export function PaymentMethodSelector() {
             );
           },
           modal: {
-            ondismiss: function () {
-              setSubmitting(false);
+            ondismiss: () => {
+              setBusy(false);
             },
           },
         };
-
         const rzp = new (window as any).Razorpay(options);
         rzp.open();
+        setBusy(false);
         return;
       }
 
@@ -147,374 +234,269 @@ export function PaymentMethodSelector() {
         return;
       }
 
-      setError('Failed to initialize Razorpay checkout session.');
-      setSubmitting(false);
+      throw new Error('Invalid Razorpay checkout session payload.');
     } catch (err: any) {
-      setError(err.message || 'Error launching payment gateway');
-      setSubmitting(false);
+      const msg = err?.message || 'Unable to start Razorpay checkout.';
+      setError(msg);
+      Notify.error(msg);
+      setBusy(false);
     }
   };
 
-  const handleUpiDoneClick = async () => {
-    try {
-      setSubmitting(true);
-      setError(null);
-      const success = await submitUpiPaid();
-      if (!success) {
-        setError('Failed to record UPI payment claim. Please try again.');
-        setSubmitting(false);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error confirming UPI payment');
-      setSubmitting(false);
-    }
-  };
-
-  const handleBankDoneClick = async () => {
-    try {
-      setSubmitting(true);
-      setError(null);
-      const success = await submitBankPaid(bankRefId.trim() || undefined);
-      if (!success) {
-        setError('Failed to record bank transfer claim. Please try again.');
-        setSubmitting(false);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error confirming bank transfer');
-      setSubmitting(false);
-    }
-  };
-
-  const handleActivateTrial = async () => {
-    try {
-      setSubmitting(true);
-      setError(null);
-      const success = await activateTrial();
-      if (!success) {
-        setError('Failed to activate trial.');
-        setSubmitting(false);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error activating trial');
-      setSubmitting(false);
-    }
-  };
-
-  if (isTrial) {
-    return (
-      <Card className="border border-gold-600 bg-white shadow-sm">
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Activate Your Free Trial</CardTitle>
-            <Badge variant="orange">Zero Cost</Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {error && (
-            <div className="rounded bg-red-50 p-2.5 text-xs text-red-700 border border-red-200">
-              {error}
-            </div>
-          )}
-
-          <div className="rounded-lg bg-amber-50 border border-gold-600 p-4 space-y-2">
-            <div className="flex items-center space-x-2 text-gold-800 font-semibold text-sm">
-              <Sparkles className="h-5 w-5 text-gold-600" />
-              <span>Complimentary Access Granted</span>
-            </div>
-            <p className="text-xs text-slate-600">
-              Your free trial requires no payment information or credit card. Click below to activate your account immediately.
-            </p>
-          </div>
-
-          <Button
-            type="button"
-            onClick={handleActivateTrial}
-            disabled={submitting}
-            className="w-full flex items-center justify-center space-x-2 py-3 font-semibold"
-          >
-            <span>{submitting ? 'Activating...' : 'Activate Free Trial Now'}</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
+  const methodOptions = isForeign
+    ? [
+        {
+          id: 'razorpay' as const,
+          title: 'Razorpay Gateway',
+          subtitle: '0% Extra GST • 2% Fixed Cut',
+          icon: IconCreditCard,
+        },
+      ]
+    : [
+        {
+          id: 'upi' as const,
+          title: 'UPI Transfer',
+          subtitle: 'Instant QR & VPA (0% Fee)',
+          icon: IconQrcode,
+        },
+        {
+          id: 'bank_transfer' as const,
+          title: 'Direct Bank Transfer',
+          subtitle: 'IMPS / NEFT / RTGS (0% Fee)',
+          icon: IconBuildingBank,
+        },
+      ];
 
   return (
-    <div className="space-y-4">
-      <Card className="border border-gold-600 bg-white shadow-sm">
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Select Payment Option</CardTitle>
-            <Badge variant={isForeign ? 'orange' : 'gold'}>
-              {isForeign ? 'International (Razorpay Only)' : 'UPI & Bank Transfer'}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {error && (
-            <div className="rounded bg-red-50 p-2.5 text-xs text-red-700 border border-red-200">
-              {error}
-            </div>
-          )}
+    <Card padding="lg">
+      <Stack gap="lg">
+        <Group justify="space-between" align="center" wrap="wrap">
+          <Stack gap={2}>
+            <Title order={2} c={neutral.textPrimary} style={{ fontSize: 20 }}>
+              Select Payment Option
+            </Title>
+            <Text size="xs" c={neutral.textMuted}>
+              {isForeign
+                ? 'International payments carry 0% extra GST and a fixed 2% Razorpay cut.'
+                : 'Select a zero-fee domestic settlement method below.'}
+            </Text>
+          </Stack>
+          <Badge tone={isForeign ? 'info' : 'success'}>
+            {isForeign ? 'International Mode' : 'Indian Domestic'}
+          </Badge>
+        </Group>
 
-          {isForeign ? (
-            <div className="space-y-4">
-              <div className="rounded-lg bg-orange-50 border border-orangeAccent-600 p-3 text-xs text-orangeAccent-800 flex items-start space-x-2">
-                <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5 text-orangeAccent-700" />
-                <span>
-                  International customer payment mode: Domestic UPI and Bank Transfer are only available for domestic Indian banking. International members pay securely with international credit/debit cards via Razorpay.
-                </span>
-              </div>
+        {error && (
+          <Alert color="red" variant="light" icon={<IconAlertCircle size={18} />}>
+            {error}
+          </Alert>
+        )}
 
-              <div className="rounded-lg border-2 border-gold-600 bg-amber-50/50 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="h-10 w-10 rounded-full bg-gold-100 text-gold-700 flex items-center justify-center">
-                      <CreditCard className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <span className="font-semibold text-slate-900 block text-sm">
-                        Razorpay Gateway
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        International Cards, Visa, MasterCard, Amex
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="font-bold text-slate-900 block text-sm">
-                      INR {razorpayTotal.toFixed(2)}
-                    </span>
-                    <span className="text-[11px] text-orangeAccent-600 font-semibold">
-                      +2% Fee (INR {razorpayFee.toFixed(2)})
-                    </span>
-                  </div>
-                </div>
+        <SimpleGrid cols={{ base: 1, sm: methodOptions.length }} spacing="sm">
+          {methodOptions.map((opt) => {
+            const Icon = opt.icon;
+            const selected = method === opt.id;
+            return (
+              <UnstyledButton
+                key={opt.id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setMethod(opt.id)}
+                style={{
+                  width: '100%',
+                  minHeight: 68,
+                  padding: 14,
+                  borderRadius: 10,
+                  border: selected ? '2px solid #d97706' : `1px solid ${neutral.border}`,
+                  backgroundColor: selected ? '#fffbeb' : neutral.surface,
+                  textAlign: 'left',
+                }}
+              >
+                <Group justify="space-between" align="center" wrap="nowrap" gap="sm">
+                  <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+                    <ThemeIcon size={38} radius="md" color={selected ? 'amber' : 'gray'} variant="filled">
+                      <Icon size={20} />
+                    </ThemeIcon>
+                    <Stack gap={2} style={{ minWidth: 0 }}>
+                      <Text fw={700} size="sm" c={neutral.textPrimary}>
+                        {opt.title}
+                      </Text>
+                      <Text size="xs" c={neutral.textMuted}>
+                        {opt.subtitle}
+                      </Text>
+                    </Stack>
+                  </Group>
+                  {selected && <Badge tone="brand">Active</Badge>}
+                </Group>
+              </UnstyledButton>
+            );
+          })}
+        </SimpleGrid>
 
-                <div className="pt-2 space-y-1 text-xs text-slate-600">
-                  <div className="flex justify-between">
-                    <span>Base Amount:</span>
-                    <span>INR {totalAmount.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>GST (0% Export of Services):</span>
-                    <span className="text-emerald-700 font-medium">INR 0.00</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Gateway Processing (2%):</span>
-                    <span>INR {razorpayFee.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-sm text-slate-900 pt-1">
-                    <span>Total Amount Charged:</span>
-                    <span className="text-gold-700">INR {razorpayTotal.toFixed(2)}</span>
-                  </div>
-                </div>
-
-                <Button
-                  type="button"
-                  onClick={handleRazorpayClick}
-                  disabled={submitting}
-                  className="w-full mt-2 flex items-center justify-center space-x-2 py-2.5"
+        {!isForeign && method === 'upi' && (
+          <Box
+            p="md"
+            style={{
+              backgroundColor: neutral.surfaceSubtle,
+              border: `1px solid ${neutral.border}`,
+              borderRadius: 10,
+            }}
+          >
+            <Stack gap="md" align="center" ta="center">
+              <Text fw={700} size="sm" c={neutral.textPrimary}>
+                Scan Dynamic UPI QR or Copy VPA ID
+              </Text>
+              {qrDataUrl && (
+                <Box
+                  p="xs"
+                  style={{
+                    backgroundColor: '#ffffff',
+                    border: `1px solid ${neutral.border}`,
+                    borderRadius: 8,
+                  }}
                 >
-                  <span>{submitting ? 'Redirecting to Razorpay...' : 'Pay with Razorpay'}</span>
-                  <ArrowRight className="h-4 w-4" />
+                  <img src={qrDataUrl} alt="UPI QR Code" width={200} height={200} />
+                </Box>
+              )}
+              <Group gap="xs" justify="center" wrap="wrap">
+                <Box
+                  px="md"
+                  py={8}
+                  style={{
+                    backgroundColor: '#ffffff',
+                    border: `1px solid ${neutral.border}`,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text fw={700} size="sm" c={neutral.textPrimary}>
+                    {merchantUpiId}
+                  </Text>
+                </Box>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftSection={copiedUpi ? <IconCheck size={16} /> : <IconCopy size={16} />}
+                  onClick={handleCopyUpi}
+                >
+                  {copiedUpi ? 'Copied' : 'Copy UPI ID'}
                 </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div
-                onClick={() => setSelectedMethod('upi')}
-                className={`rounded-lg border-2 p-4 cursor-pointer transition-colors ${
-                  selectedMethod === 'upi'
-                    ? 'border-gold-600 bg-amber-50/50'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
+              </Group>
+              <Button variant="primary" size="md" full loading={busy} onClick={handleUpiConfirm}>
+                Done - I Have Paid via UPI
+              </Button>
+            </Stack>
+          </Box>
+        )}
+
+        {!isForeign && method === 'bank_transfer' && (
+          <Box
+            p="md"
+            style={{
+              backgroundColor: neutral.surfaceSubtle,
+              border: `1px solid ${neutral.border}`,
+              borderRadius: 10,
+            }}
+          >
+            <Stack gap="md">
+              <Text fw={700} size="sm" c={neutral.textPrimary}>
+                Direct Bank Transfer Details (NEFT / IMPS / RTGS)
+              </Text>
+              {[
+                ['Beneficiary Name', bankAccountName],
+                ['Bank Name', bankName],
+                ['Account Number', bankAccountNumber],
+                ['IFSC Code', bankIfsc],
+                ['Exact Amount', `INR ${payableAmount.toFixed(2)}`],
+              ].map(([label, val], idx) => (
+                <Box key={label}>
+                  {idx > 0 && <Box h={1} w="100%" bg={neutral.border} my={6} />}
+                  <Group justify="space-between" wrap="wrap">
+                    <Text size="xs" c={neutral.textMuted}>
+                      {label}
+                    </Text>
+                    <Text size="sm" fw={700} c={neutral.textPrimary}>
+                      {val}
+                    </Text>
+                  </Group>
+                </Box>
+              ))}
+              <TextInput
+                id="bankReferenceInput"
+                label="Transfer Reference / UTR (Optional)"
+                value={bankRefInput}
+                onChange={(e) => setBankRefInput(e.currentTarget.value)}
+                placeholder="Enter UTR or bank reference number"
+              />
+              <Button variant="primary" size="md" full loading={busy} onClick={handleBankConfirm}>
+                Done - I Have Transferred via Bank
+              </Button>
+            </Stack>
+          </Box>
+        )}
+
+        {isForeign && (
+          <Box
+            p="md"
+            style={{
+              backgroundColor: neutral.surfaceSubtle,
+              border: `1px solid ${neutral.border}`,
+              borderRadius: 10,
+            }}
+          >
+            <Stack gap="md">
+              <Stack gap={6}>
+                <Group justify="space-between" wrap="wrap">
+                  <Text size="xs" c={neutral.textMuted}>
+                    Program Fee
+                  </Text>
+                  <Text size="xs" fw={600} c={neutral.textSecondary}>
+                    INR {(pricing ? pricing.baseAmount : Number(order.baseAmount || 0)).toFixed(2)}
+                  </Text>
+                </Group>
+                <Group justify="space-between" wrap="wrap">
+                  <Text size="xs" c={neutral.textMuted}>
+                    Extra GST
+                  </Text>
+                  <Text size="xs" fw={600} c={neutral.textSecondary}>
+                    INR 0.00 (0% Export GST)
+                  </Text>
+                </Group>
+                <Group justify="space-between" wrap="wrap">
+                  <Text size="xs" c={neutral.textMuted}>
+                    Fixed Razorpay Cut (2%)
+                  </Text>
+                  <Text size="xs" fw={700} c="#b45309">
+                    INR {razorpayFee.toFixed(2)}
+                  </Text>
+                </Group>
+                <Box h={1} w="100%" bg={neutral.border} />
+                <Group justify="space-between" wrap="wrap">
+                  <Text size="sm" fw={700} c={neutral.textPrimary}>
+                    International Razorpay Total (incl. 2% Gateway Fee)
+                  </Text>
+                  <Text size="lg" fw={800} c="#b45309">
+                    INR {razorpayTotal.toFixed(2)}
+                  </Text>
+                </Group>
+              </Stack>
+              <Button
+                variant="primary"
+                size="md"
+                full
+                loading={busy}
+                leftSection={<IconCreditCard size={18} />}
+                onClick={handleRazorpayCheckout}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="h-10 w-10 rounded-full bg-orange-100 text-orangeAccent-700 flex items-center justify-center">
-                      <QrCode className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <span className="font-semibold text-slate-900 block text-sm">
-                        UPI Transfer
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        Scan & Pay via Google Pay, PhonePe, Paytm, BHIM
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="font-bold text-slate-900 block text-sm">
-                      INR {totalAmount.toFixed(2)}
-                    </span>
-                    <span className="text-[11px] text-emerald-700 font-semibold">
-                      0% Extra Gateway Fee
-                    </span>
-                  </div>
-                </div>
+                Pay Securely via Razorpay
+              </Button>
+            </Stack>
+          </Box>
+        )}
 
-                {selectedMethod === 'upi' && (
-                  <div className="mt-4 pt-3 space-y-4">
-                    <div className="flex flex-col items-center justify-center py-2 space-y-2">
-                      {qrCodeUrl ? (
-                        <div className="p-2 bg-white rounded-lg border border-slate-200 shadow-sm">
-                          <img src={qrCodeUrl} alt="UPI QR Code" className="w-44 h-44" />
-                        </div>
-                      ) : (
-                        <div className="w-44 h-44 bg-slate-100 flex items-center justify-center text-xs text-slate-400">
-                          Generating QR...
-                        </div>
-                      )}
-                      <span className="text-xs text-slate-500 font-medium">
-                        Scan with any UPI App to pay exact amount: <strong>INR {totalAmount.toFixed(2)}</strong>
-                      </span>
-                    </div>
-
-                    <div className="rounded-md bg-white border border-slate-200 p-3 flex items-center justify-between">
-                      <div>
-                        <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                          Merchant UPI VPA
-                        </span>
-                        <span className="font-mono text-xs font-bold text-slate-900">
-                          {merchantUpiId}
-                        </span>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={handleCopyUpi}
-                        className="flex items-center space-x-1"
-                      >
-                        {copiedUpi ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            <span className="text-emerald-700">Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>Copy UPI</span>
-                          </>
-                        )}
-                      </Button>
-                    </div>
-
-                    <Button
-                      type="button"
-                      variant="primary"
-                      onClick={handleUpiDoneClick}
-                      disabled={submitting}
-                      className="w-full flex items-center justify-center space-x-2 py-2.5"
-                    >
-                      <Check className="h-4 w-4" />
-                      <span>{submitting ? 'Submitting...' : 'Done - I Have Paid via UPI'}</span>
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              <div
-                onClick={() => setSelectedMethod('bank_transfer')}
-                className={`rounded-lg border-2 p-4 cursor-pointer transition-colors ${
-                  selectedMethod === 'bank_transfer'
-                    ? 'border-gold-600 bg-amber-50/50'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="h-10 w-10 rounded-full bg-gold-100 text-gold-700 flex items-center justify-center">
-                      <Building className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <span className="font-semibold text-slate-900 block text-sm">
-                        Direct Bank Transfer (NEFT / IMPS / RTGS)
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        Transfer directly to the merchant company bank account
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="font-bold text-slate-900 block text-sm">
-                      INR {totalAmount.toFixed(2)}
-                    </span>
-                    <span className="text-[11px] text-emerald-700 font-semibold">
-                      0% Extra Gateway Fee
-                    </span>
-                  </div>
-                </div>
-
-                {selectedMethod === 'bank_transfer' && (
-                  <div className="mt-4 pt-3 space-y-3">
-                    <div className="rounded-lg bg-white border border-slate-200 p-3 space-y-2 text-xs">
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-500">Beneficiary Name:</span>
-                        <span className="font-semibold text-slate-900">{bankAccountName}</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-500">Bank Name:</span>
-                        <span className="font-semibold text-slate-900">{bankName}</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-500">Account Number:</span>
-                        <div className="flex items-center space-x-1.5">
-                          <span className="font-mono font-bold text-slate-900">{bankAccountNumber}</span>
-                          <button
-                            type="button"
-                            onClick={handleCopyAccount}
-                            className="text-gold-600 hover:text-gold-700 p-0.5"
-                          >
-                            {copiedAccount ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                          </button>
-                        </div>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-500">IFSC Code:</span>
-                        <div className="flex items-center space-x-1.5">
-                          <span className="font-mono font-bold text-slate-900">{bankIfsc}</span>
-                          <button
-                            type="button"
-                            onClick={handleCopyIfsc}
-                            className="text-gold-600 hover:text-gold-700 p-0.5"
-                          >
-                            {copiedIfsc ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label htmlFor="bankRefInput">Bank UTR / Transaction Reference (Optional)</Label>
-                      <Input
-                        id="bankRefInput"
-                        value={bankRefId}
-                        onChange={(e) => setBankRefId(e.target.value)}
-                        placeholder="e.g. HDFC202611234567"
-                      />
-                    </div>
-
-                    <Button
-                      type="button"
-                      variant="primary"
-                      onClick={handleBankDoneClick}
-                      disabled={submitting}
-                      className="w-full flex items-center justify-center space-x-2 py-2.5"
-                    >
-                      <Check className="h-4 w-4" />
-                      <span>{submitting ? 'Submitting...' : 'Done - I Have Transferred via Bank'}</span>
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          Back to Member Details
+        </Button>
+      </Stack>
+    </Card>
   );
 }

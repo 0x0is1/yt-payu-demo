@@ -1,245 +1,240 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '@/hooks/useAuth';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
-import { Select } from '@/components/ui/select';
-import { Save, CheckCircle2, AlertCircle, Building2, QrCode, Shield, Percent } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Alert, NativeSelect, PasswordInput, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
+import { IconAlertCircle, IconCircleCheck, IconDeviceFloppy } from '@tabler/icons-react';
+import { useAuth } from '../../../hooks/useAuth';
+import { Button, Card, Notify, PageSkeleton } from '../../../components/ui';
+import { neutral } from '../../../styles/tokens';
 
-const API_BASE = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
+const GST_OPTIONS = [
+  { label: '5% Default GST', value: '5' },
+  { label: '18% Standard GST', value: '18' },
+  { label: '0% Exempt', value: '0' },
+];
 
-interface SettingsFormProps {
-  onSettingsChange?: (settings: any) => void;
-}
-
-export function SettingsForm({ onSettingsChange }: SettingsFormProps) {
-  const { token } = useAuth();
+export function SettingsForm() {
+  const { getAuthToken } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [merchantName, setMerchantName] = useState('PayU Merchant Store');
-  const [merchantUpiId, setMerchantUpiId] = useState('payu-demo@okhdfcbank');
-  const [merchantState, setMerchantState] = useState('Karnataka');
-  const [defaultGstRate, setDefaultGstRate] = useState<number>(18);
-  const [razorpayKeyId, setRazorpayKeyId] = useState('rzp_test_2xGYyaqTbp0HNw');
-  const [razorpayKeySecret, setRazorpayKeySecret] = useState('Bj7via42B9PX6GS38kQM6fVq');
-  const [razorpayWebhookSecret, setRazorpayWebhookSecret] = useState('rzp_webhook_secret_key');
+  const [merchantName, setMerchantName] = useState('');
+  const [merchantUpiId, setMerchantUpiId] = useState('');
+  const [defaultGstRate, setDefaultGstRate] = useState('5');
+  const [bankAccountName, setBankAccountName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankIfsc, setBankIfsc] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [razorpayKeyId, setRazorpayKeyId] = useState('');
+  const [razorpayKeySecret, setRazorpayKeySecret] = useState('');
+  const [razorpayWebhookSecret, setRazorpayWebhookSecret] = useState('');
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/admin/settings`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && data.settings) {
-          setMerchantName(data.settings.merchantName || 'PayU Merchant Store');
-          setMerchantUpiId(data.settings.merchantUpiId || 'payu-demo@okhdfcbank');
-          setMerchantState(data.settings.merchantState || 'Karnataka');
-          setDefaultGstRate(data.settings.defaultGstRate ?? 18);
-          setRazorpayKeyId(data.settings.razorpayKeyId || '');
-          setRazorpayKeySecret(data.settings.razorpayKeySecret || '');
-          setRazorpayWebhookSecret(data.settings.razorpayWebhookSecret || '');
-          if (onSettingsChange) onSettingsChange(data.settings);
+    let active = true;
+    (async () => {
+      try {
+        const authToken = await getAuthToken();
+        if (!authToken) {
+          setLoading(false);
+          return;
         }
-      })
-      .catch((err) => {
-        setMessage({ type: 'error', text: `Failed to load settings: ${err.message}` });
-      })
-      .finally(() => setLoading(false));
-  }, [token]);
+        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
+        const res = await fetch(`${backendUrl}/api/admin/settings`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        const data = await res.json();
+        if (active && data.success && data.settings) {
+          const s = data.settings;
+          setMerchantName(s.merchantName || '');
+          setMerchantUpiId(s.merchantUpiId || '');
+          setDefaultGstRate(String(s.defaultGstRate ?? 5));
+          setBankAccountName(s.bankAccountName || '');
+          setBankAccountNumber(s.bankAccountNumber || '');
+          setBankIfsc(s.bankIfsc || '');
+          setBankName(s.bankName || '');
+          setRazorpayKeyId(s.razorpayKeyId || '');
+          setRazorpayKeySecret(s.razorpayKeySecret || '');
+          setRazorpayWebhookSecret(s.razorpayWebhookSecret || '');
+        }
+      } catch {
+        if (active) setError('Failed to load merchant configuration.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [getAuthToken]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMessage(null);
     setSaving(true);
+    setError(null);
+    setSuccessMsg(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/admin/settings`, {
+      const authToken = await getAuthToken();
+      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
+      const res = await fetch(`${backendUrl}/api/admin/settings`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
         },
         body: JSON.stringify({
           merchantName,
           merchantUpiId,
-          merchantState,
           defaultGstRate: Number(defaultGstRate),
+          bankAccountName,
+          bankAccountNumber,
+          bankIfsc,
+          bankName,
           razorpayKeyId,
           razorpayKeySecret,
           razorpayWebhookSecret,
         }),
       });
-
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to update settings');
+        const msg = data.error || 'Failed to update merchant settings.';
+        setError(msg);
+        Notify.error(msg);
+      } else {
+        const msg = 'Merchant settings updated and saved to database successfully.';
+        setSuccessMsg(msg);
+        Notify.success('Configuration persisted');
       }
-
-      setMessage({ type: 'success', text: 'Merchant settings updated and saved to database successfully' });
-      if (onSettingsChange) onSettingsChange(data.settings);
     } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Error updating settings' });
+      const msg = err?.message || 'Network error updating settings.';
+      setError(msg);
+      Notify.error(msg);
     } finally {
       setSaving(false);
     }
   };
 
   if (loading) {
-    return (
-      <Card className="border border-slate-200 bg-white p-6">
-        <p className="text-sm text-slate-500">Loading merchant configuration...</p>
-      </Card>
-    );
+    return <PageSkeleton rows={5} />;
   }
 
   return (
-    <Card className="border border-slate-200 bg-white shadow-sm">
-      <CardHeader>
-        <CardTitle>Merchant Profile & Credentials</CardTitle>
-        <CardDescription>
-          Configure merchant details, home state for GST calculation, and Razorpay API keys.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSave} className="space-y-4">
-          {message && (
-            <div
-              className={`p-3 rounded text-xs border flex items-center space-x-2 ${
-                message.type === 'success'
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-red-50 text-red-800 border-red-200'
-              }`}
-            >
-              {message.type === 'success' ? (
-                <CheckCircle2 className="h-4 w-4 flex-shrink-0" />
-              ) : (
-                <AlertCircle className="h-4 w-4 flex-shrink-0" />
-              )}
-              <span>{message.text}</span>
-            </div>
+    <Card padding="lg">
+      <form onSubmit={handleSave}>
+        <Stack gap="md">
+          <Stack gap={2}>
+            <Text fw={700} size="md" c={neutral.textPrimary}>
+              Merchant Tax, Bank & Gateway Configuration
+            </Text>
+            <Text size="xs" c={neutral.textMuted}>
+              Changes apply across new paylinks, flat domestic GST rules, and Razorpay settlement endpoints.
+            </Text>
+          </Stack>
+
+          {error && (
+            <Alert color="red" variant="light" icon={<IconAlertCircle size={18} />}>
+              {error}
+            </Alert>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="merchant-name" className="flex items-center space-x-1">
-                <Building2 className="h-3.5 w-3.5 text-slate-500" />
-                <span>Merchant Store Name</span>
-              </Label>
-              <Input
-                id="merchant-name"
-                type="text"
-                value={merchantName}
-                onChange={(e) => setMerchantName(e.target.value)}
-                required
-              />
-            </div>
+          {successMsg && (
+            <Alert color="green" variant="light" icon={<IconCircleCheck size={18} />}>
+              {successMsg}
+            </Alert>
+          )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="merchant-upi" className="flex items-center space-x-1">
-                <QrCode className="h-3.5 w-3.5 text-slate-500" />
-                <span>Merchant UPI ID (VPA)</span>
-              </Label>
-              <Input
-                id="merchant-upi"
-                type="text"
-                value={merchantUpiId}
-                onChange={(e) => setMerchantUpiId(e.target.value)}
-                required
-              />
-            </div>
-          </div>
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+            <TextInput
+              id="merchant-name"
+              label="Merchant Legal Name"
+              value={merchantName}
+              onChange={(e) => setMerchantName(e.currentTarget.value)}
+              required
+            />
+            <TextInput
+              id="merchant-upi-id"
+              label="Merchant UPI ID (VPA)"
+              value={merchantUpiId}
+              onChange={(e) => setMerchantUpiId(e.currentTarget.value)}
+              required
+            />
+            <NativeSelect
+              id="default-gst-rate"
+              label="Default Domestic GST Rate"
+              value={defaultGstRate}
+              onChange={(e) => setDefaultGstRate(e.currentTarget.value)}
+              data={GST_OPTIONS}
+            />
+          </SimpleGrid>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="merchant-state">Merchant Home State (GST Registered)</Label>
-              <Input
-                id="merchant-state"
-                type="text"
-                value={merchantState}
-                onChange={(e) => setMerchantState(e.target.value)}
-                placeholder="e.g. Karnataka"
-                required
-              />
-            </div>
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+            <TextInput
+              id="bank-account-name"
+              label="Bank Beneficiary Name"
+              value={bankAccountName}
+              onChange={(e) => setBankAccountName(e.currentTarget.value)}
+              required
+            />
+            <TextInput
+              id="bank-name"
+              label="Bank Name"
+              value={bankName}
+              onChange={(e) => setBankName(e.currentTarget.value)}
+              required
+            />
+            <TextInput
+              id="bank-account-number"
+              label="Bank Account Number"
+              value={bankAccountNumber}
+              onChange={(e) => setBankAccountNumber(e.currentTarget.value)}
+              required
+            />
+            <TextInput
+              id="bank-ifsc"
+              label="IFSC Code"
+              value={bankIfsc}
+              onChange={(e) => setBankIfsc(e.currentTarget.value)}
+              required
+            />
+          </SimpleGrid>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="default-gst-rate" className="flex items-center space-x-1">
-                <Percent className="h-3.5 w-3.5 text-slate-500" />
-                <span>Default GST Rate</span>
-              </Label>
-              <Select
-                id="default-gst-rate"
-                value={String(defaultGstRate)}
-                onChange={(e) => setDefaultGstRate(Number(e.target.value))}
-              >
-                <option value="18">18% Standard Services Slab</option>
-                <option value="5">5% Concessional Slab</option>
-                <option value="0">0% Non-Taxable / Exempt</option>
-              </Select>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-4">
-            <div className="flex items-center space-x-2 text-sm font-semibold text-slate-800">
-              <Shield className="h-4 w-4 text-gold-600" />
-              <span>Razorpay Production / Test Credentials</span>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="rzp-key-id">Razorpay Key ID</Label>
-              <Input
-                id="rzp-key-id"
-                type="text"
-                value={razorpayKeyId}
-                onChange={(e) => setRazorpayKeyId(e.target.value)}
-                placeholder="rzp_test_..."
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="rzp-key-secret">Razorpay Key Secret</Label>
-                <Input
-                  id="rzp-key-secret"
-                  type="password"
-                  value={razorpayKeySecret}
-                  onChange={(e) => setRazorpayKeySecret(e.target.value)}
-                  placeholder="Enter secret key"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="rzp-webhook-secret">Webhook Signing Secret</Label>
-                <Input
-                  id="rzp-webhook-secret"
-                  type="password"
-                  value={razorpayWebhookSecret}
-                  onChange={(e) => setRazorpayWebhookSecret(e.target.value)}
-                  placeholder="Enter webhook secret"
-                  required
-                />
-              </div>
-            </div>
-          </div>
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+            <TextInput
+              id="razorpay-key-id"
+              label="Razorpay Key ID"
+              value={razorpayKeyId}
+              onChange={(e) => setRazorpayKeyId(e.currentTarget.value)}
+              required
+            />
+            <PasswordInput
+              id="razorpay-key-secret"
+              label="Razorpay Key Secret"
+              value={razorpayKeySecret}
+              onChange={(e) => setRazorpayKeySecret(e.currentTarget.value)}
+              required
+            />
+            <PasswordInput
+              id="razorpay-webhook-secret"
+              label="Webhook Secret"
+              value={razorpayWebhookSecret}
+              onChange={(e) => setRazorpayWebhookSecret(e.currentTarget.value)}
+              required
+            />
+          </SimpleGrid>
 
           <Button
             type="submit"
-            disabled={saving}
-            className="flex items-center justify-center space-x-2 px-6 py-2.5 font-semibold"
+            variant="primary"
+            size="md"
+            loading={saving}
+            leftSection={<IconDeviceFloppy size={18} />}
           >
-            <Save className="h-4 w-4" />
-            <span>{saving ? 'Saving...' : 'Save Settings'}</span>
+            Save Settings
           </Button>
-        </form>
-      </CardContent>
+        </Stack>
+      </form>
     </Card>
   );
 }
-

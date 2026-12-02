@@ -1,18 +1,102 @@
-@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --bg-main: #F8FAFC;
-  --text-main: #0F172A;
-  --gold-primary: #D97706;
-  --gold-hover: #B45309;
-  --orange-accent: #EA580C;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
+html,
 body {
-  background-color: #F8FAFC;
-  color: var(--text-main);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  background-color: #f7f7f8;
+  color: #0f172a;
+  font-family: var(--font-inter), Inter, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  height: 100%;
+}
+
+.fitos-checkout-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.fitos-checkout-header {
+  background-color: #0f172a;
+  color: #ffffff;
+  flex-shrink: 0;
+  z-index: 40;
+}
+
+.fitos-checkout-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.fitos-checkout-container {
+  max-width: 1120px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 24px 16px;
+}
+
+.fitos-checkout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.fitos-checkout-sidebar {
+  position: sticky;
+  top: 16px;
+}
+
+.mantine-Modal-root,
+.mantine-Drawer-root {
+  z-index: 1000;
+}
+
+.mantine-Modal-content,
+.mantine-Drawer-content {
+  background-color: #ffffff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+}
+
+@media (max-width: 900px) {
+  .fitos-checkout-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .fitos-checkout-sidebar {
+    position: static;
+    order: -1;
+  }
+
+  .fitos-checkout-container {
+    padding: 16px 12px;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
 }

@@ -23,6 +23,12 @@ export default defineConfig({
   ],
   webServer: [
     {
+      command: 'npx -y firebase-tools emulators:start --only auth --project demo-paylink',
+      url: 'http://127.0.0.1:9099',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120000,
+    },
+    {
       command: 'bun run --cwd backend src/index.ts',
       url: 'http://localhost:4000/api/health',
       reuseExistingServer: !process.env.CI,

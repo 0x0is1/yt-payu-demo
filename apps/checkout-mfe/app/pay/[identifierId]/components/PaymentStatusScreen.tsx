@@ -1,138 +1,158 @@
 'use client';
 
 import React from 'react';
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { useCheckoutSession } from '@/context/CheckoutContext';
-import { CheckCircle2, Clock, ShieldCheck, Printer } from 'lucide-react';
+import { Box, Group, Stack, Text, ThemeIcon, Title } from '@mantine/core';
+import { IconCircleCheck, IconClock, IconSparkles } from '@tabler/icons-react';
+import type { OrderData } from '../../../../context/CheckoutContext';
+import { Badge, Card } from '../../../../components/ui';
+import { neutral, semantic } from '../../../../styles/tokens';
 
-export function PaymentStatusScreen() {
-  const { order, pricing, fetchOrder } = useCheckoutSession();
+export function PaymentStatusScreen({ order }: { order: OrderData }) {
+  const isTrial =
+    Boolean(order.isFreeTrial) ||
+    order.paymentMethod === 'free_trial' ||
+    order.status === 'trial_active';
+  const isUpiPending = order.status === 'upi_claimed' || order.status === 'upi_marked_paid';
+  const isBankPending = order.status === 'bank_claimed' || order.status === 'bank_marked_paid';
+  const isPending = isUpiPending || isBankPending;
+  const transactionRef =
+    order.razorpayPaymentId || order.upiTransactionId || order.bankReferenceId;
+  const gstCharged = isTrial || order.isForeign
+    ? 0
+    : Math.max(0, Number(order.totalAmount || order.baseAmount) - Number(order.baseAmount || 0));
+  const rzpFee = Number(order.razorpayFee || 0);
+  const settledTotal = isTrial
+    ? 0
+    : order.paymentMethod === 'razorpay' || order.isForeign
+      ? Number(order.totalAmount || order.baseAmount || 0) + rzpFee
+      : Number(order.totalAmount || order.baseAmount || 0);
 
-  React.useEffect(() => {
-    if (order?.status === 'upi_claimed' || order?.status === 'bank_claimed') {
-      const interval = setInterval(() => {
-        fetchOrder();
-      }, 3000);
-      return () => clearInterval(interval);
-    }
-  }, [order?.status, fetchOrder]);
+  const heading = isTrial
+    ? 'Free Trial Activated'
+    : isUpiPending
+      ? 'UPI Payment Submitted'
+      : isBankPending
+        ? 'Bank Transfer Submitted'
+        : 'Payment Successful';
 
-  const isConfirmed = order?.status === 'paid';
-  const isUpiClaimed = order?.status === 'upi_claimed';
-  const isBankClaimed = order?.status === 'bank_claimed';
-  const isTrial = order?.isFreeTrial || order?.paymentMethod === 'free_trial' || order?.baseAmount === 0;
+  const badgeLabel = isTrial
+    ? 'Trial Active'
+    : isPending
+      ? 'Verification Pending'
+      : 'Paid / Confirmed';
 
-  const total = order?.totalAmount || pricing?.totalAmount || 0;
-
-  const handlePrint = () => {
-    if (typeof window !== 'undefined') {
-      window.print();
-    }
-  };
+  const subtitle = isTrial
+    ? 'Your zero-cost trial membership is now active.'
+    : isPending
+      ? 'We received your transfer claim. Your administrator is reconciling the transaction reference.'
+      : 'Your payment is verified and settled on the merchant ledger.';
 
   return (
-    <Card className="border border-emerald-600 bg-white shadow-sm">
-      <CardHeader className="text-center pb-2">
-        <div className="mx-auto h-12 w-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mb-2">
-          {isConfirmed ? <CheckCircle2 className="h-6 w-6" /> : <Clock className="h-6 w-6 text-gold-600" />}
-        </div>
-        <CardTitle className="text-xl">
-          {isConfirmed
-            ? isTrial
-              ? 'Free Trial Activated'
-              : 'Payment Successful'
-            : isBankClaimed
-            ? 'Bank Transfer Submitted'
-            : isUpiClaimed
-            ? 'UPI Payment Submitted'
-            : 'Payment Acknowledged'}
-        </CardTitle>
-        <p className="text-xs text-slate-500 mt-1">
-          {isConfirmed
-            ? 'Your enrollment was confirmed and recorded by the merchant system. This payment link is fulfilled and closed to further transactions.'
-            : isBankClaimed
-            ? 'Your bank transfer claim has been received. The merchant will verify the deposit against your bank reference.'
-            : 'Your UPI payment claim has been submitted. The admin will verify receipt against your UPI transaction reference.'}
-        </p>
-      </CardHeader>
-
-      <CardContent className="space-y-4 pt-4">
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2.5 text-xs">
-          <div className="flex justify-between items-center pb-2">
-            <span className="text-slate-500 uppercase font-semibold">Status</span>
-            <Badge variant={isConfirmed ? 'success' : 'orange'}>
-              {isConfirmed ? (isTrial ? 'Trial Active' : 'Paid / Confirmed') : 'Verification Pending'}
-            </Badge>
-          </div>
-
-          <div className="flex justify-between">
-            <span className="text-slate-500">Order ID:</span>
-            <span className="font-mono font-semibold text-slate-800">{order?.id}</span>
-          </div>
-
-          <div className="flex justify-between">
-            <span className="text-slate-500">Program Plan:</span>
-            <span className="font-semibold text-gold-700">{order?.programDuration || 'Standard'}</span>
-          </div>
-
-          <div className="flex justify-between">
-            <span className="text-slate-500">Customer Name:</span>
-            <span className="font-medium text-slate-800">{order?.customerName || 'Customer'}</span>
-          </div>
-
-          <div className="flex justify-between">
-            <span className="text-slate-500">Billing Region:</span>
-            <span className="text-slate-800">{order?.state || 'Verified'}, {order?.country || 'India'}</span>
-          </div>
-
-          {order?.paymentMethod && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Payment Platform:</span>
-              <span className="font-semibold uppercase text-slate-800">{order.paymentMethod}</span>
-            </div>
+    <Card padding="lg">
+      <Stack gap="lg" align="center" ta="center" py="md">
+        <ThemeIcon
+          size={64}
+          radius="md"
+          color={isPending ? 'amber' : 'green'}
+          variant="filled"
+        >
+          {isTrial ? (
+            <IconSparkles size={32} />
+          ) : isPending ? (
+            <IconClock size={32} />
+          ) : (
+            <IconCircleCheck size={32} />
           )}
+        </ThemeIcon>
 
-          {order?.bankReferenceId && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Bank Reference / UTR:</span>
-              <span className="font-mono font-bold text-slate-800">{order.bankReferenceId}</span>
-            </div>
-          )}
+        <Stack gap={6} align="center">
+          <Badge tone={isPending ? 'warn' : 'success'} size="md">
+            {badgeLabel}
+          </Badge>
+          <Title order={3} c={neutral.textPrimary} style={{ fontSize: 22 }}>
+            {heading}
+          </Title>
+          <Text size="sm" c={neutral.textMuted} maw={440}>
+            {subtitle}
+          </Text>
+        </Stack>
 
-          {order?.upiTransactionId && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">UPI Transaction Ref:</span>
-              <span className="font-mono font-bold text-slate-800">{order.upiTransactionId}</span>
-            </div>
-          )}
-
-          {order?.razorpayPaymentId && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Razorpay Payment ID:</span>
-              <span className="font-mono text-slate-800">{order.razorpayPaymentId}</span>
-            </div>
-          )}
-
-          <div className="flex justify-between pt-2 text-sm font-bold text-slate-900">
-            <span>Total Amount:</span>
-            <span className="text-gold-700">{isTrial ? 'INR 0.00 (Free)' : `INR ${total.toFixed(2)}`}</span>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-center space-x-1.5 text-xs text-slate-400">
-          <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          <span>Receipt synchronized with PayU Merchant Gateway</span>
-        </div>
-      </CardContent>
-
-      <CardFooter className="flex justify-center pt-2">
-        <Button variant="outline" size="sm" onClick={handlePrint} className="flex items-center space-x-1.5 text-xs">
-          <Printer className="h-4 w-4" />
-          <span>Print / Save Receipt</span>
-        </Button>
-      </CardFooter>
+        <Box
+          w="100%"
+          p="md"
+          style={{
+            backgroundColor: neutral.surfaceSubtle,
+            border: `1px solid ${neutral.border}`,
+            borderRadius: 8,
+            textAlign: 'left',
+          }}
+        >
+          <Stack gap="xs">
+            <Group justify="space-between">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Order Reference
+              </Text>
+              <Text size="sm" fw={700} c={neutral.textPrimary}>
+                {order.id}
+              </Text>
+            </Group>
+            <Group justify="space-between">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Program Duration
+              </Text>
+              <Text size="sm" fw={600} c={neutral.textPrimary}>
+                {order.programDuration || '1 Month'}
+              </Text>
+            </Group>
+            <Group justify="space-between">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                GST Charged
+              </Text>
+              <Text size="sm" fw={600} c={neutral.textPrimary}>
+                INR {gstCharged.toFixed(2)}
+              </Text>
+            </Group>
+            {(order.isForeign || rzpFee > 0) && !isTrial && (
+              <Group justify="space-between">
+                <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                  Razorpay Cut (2%)
+                </Text>
+                <Text size="sm" fw={600} c={neutral.textPrimary}>
+                  INR {rzpFee.toFixed(2)}
+                </Text>
+              </Group>
+            )}
+            <Group justify="space-between">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Amount Settled
+              </Text>
+              <Text size="sm" fw={800} c={isPending ? '#b45309' : semantic.onLight.success}>
+                INR {settledTotal.toFixed(2)}
+              </Text>
+            </Group>
+            {order.customerName && (
+              <Group justify="space-between">
+                <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                  Member Name
+                </Text>
+                <Text size="sm" fw={600} c={neutral.textPrimary}>
+                  {order.customerName}
+                </Text>
+              </Group>
+            )}
+            {transactionRef && (
+              <Group justify="space-between">
+                <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                  Transaction Reference
+                </Text>
+                <Text size="sm" fw={700} c={neutral.textPrimary}>
+                  {transactionRef}
+                </Text>
+              </Group>
+            )}
+          </Stack>
+        </Box>
+      </Stack>
     </Card>
   );
 }

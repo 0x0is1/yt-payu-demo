@@ -3,7 +3,6 @@ import {
   getMerchantSettings,
   updateMerchantSettings,
   testRazorpayConnectivity,
-  testGeocodingConnectivity,
 } from '../services/settingsService';
 
 export async function getSettingsHandler() {
@@ -46,11 +45,6 @@ export async function testRazorpayHandler({ body, set }: { body: unknown; set: a
     parsed.data.razorpayKeySecret
   );
 
-  return result;
-}
-
-export async function testGeocodingHandler() {
-  const result = await testGeocodingConnectivity();
   return result;
 }
 

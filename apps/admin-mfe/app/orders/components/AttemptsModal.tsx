@@ -1,56 +1,76 @@
 'use client';
 
 import React from 'react';
-import { Modal } from '@/components/ui/modal';
-import { Badge } from '@/components/ui/badge';
-import { OrderItem } from '@/context/AdminOrdersContext';
+import Link from 'next/link';
+import { Box, Group, Stack, Text } from '@mantine/core';
+import { IconArrowUpRight } from '@tabler/icons-react';
+import type { OrderItem } from '../../../context/AdminOrdersContext';
+import { Badge, Button, EmptyState, Modal, orderStatusTone } from '../../../components/ui';
+import { neutral } from '../../../styles/tokens';
 
-interface AttemptsModalProps {
-  order: OrderItem | null;
-  isOpen: boolean;
+export function AttemptsModal({
+  order,
+  onClose,
+}: {
+  order: OrderItem;
   onClose: () => void;
-}
-
-export function AttemptsModal({ order, isOpen, onClose }: AttemptsModalProps) {
-  if (!order) return null;
-
-  const attempts = order.attempts || [];
-
+}) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Payment Attempts — ${order.id}`}>
-      <div className="space-y-3">
-        {attempts.length === 0 ? (
-          <p className="text-sm text-slate-500 py-4 text-center">
-            No payment attempts logged yet.
-          </p>
-        ) : (
-          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-            {attempts.map((attempt) => (
-              <div key={attempt.id} className="py-2.5 flex items-center justify-between text-xs">
-                <div>
-                  <span className="font-semibold uppercase tracking-wider text-slate-800 block">
+    <Modal
+      open
+      onClose={onClose}
+      title={`Payment Attempts — ${order.id}`}
+      size="md"
+      footer={
+        <Group gap="xs">
+          <Link href={`/orders/${order.id}`} style={{ textDecoration: 'none' }} onClick={onClose}>
+            <Button variant="primary" rightSection={<IconArrowUpRight size={16} />}>
+              Full Order & Saga Viewer
+            </Button>
+          </Link>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </Group>
+      }
+    >
+      {order.attempts.length === 0 ? (
+        <EmptyState
+          title="No payment attempts recorded yet"
+          description="Payment gateway initializations, manual UPI claims, and NEFT transfers will appear here in chronological order."
+        />
+      ) : (
+        <Stack gap="sm">
+          {order.attempts.map((attempt) => (
+            <Box
+              key={attempt.id}
+              p="sm"
+              style={{
+                backgroundColor: neutral.surfaceSubtle,
+                border: `1px solid ${neutral.border}`,
+                borderRadius: 8,
+              }}
+            >
+              <Group justify="space-between" align="center" wrap="wrap" mb={4}>
+                <Group gap="xs">
+                  <Text fw={700} size="sm" tt="uppercase" c={neutral.textPrimary}>
                     {attempt.platform}
-                  </span>
-                  <span className="text-slate-500">
-                    {new Date(attempt.createdAt).toLocaleString()}
-                  </span>
-                </div>
-                <Badge
-                  variant={
-                    attempt.status === 'captured' || attempt.status === 'confirmed_by_admin'
-                      ? 'success'
-                      : attempt.status === 'claimed_by_customer'
-                      ? 'orange'
-                      : 'slate'
-                  }
-                >
-                  {attempt.status}
-                </Badge>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                  </Text>
+                  <Badge tone={orderStatusTone(attempt.status)}>{attempt.status}</Badge>
+                </Group>
+                <Text size="xs" c={neutral.textMuted}>
+                  {new Date(attempt.createdAt).toLocaleString()}
+                </Text>
+              </Group>
+              {attempt.referenceData && (
+                <Text size="xs" c={neutral.textSecondary} style={{ wordBreak: 'break-all' }}>
+                  Ref: {attempt.referenceData}
+                </Text>
+              )}
+            </Box>
+          ))}
+        </Stack>
+      )}
     </Modal>
   );
 }

@@ -1,17 +1,20 @@
 import { Elysia } from 'elysia';
 import { cors } from '@elysiajs/cors';
 import { initializeDatabase } from './db/migrate';
+import { ensureLocalFirebaseAdminSeeded } from './lib/firebaseAdmin';
+import { requireAdminBeforeHandle } from './middleware/requireAdminAuth';
 import {
   generateLinkHandler,
   getNextOrderIdHandler,
   lookupOrderHandler,
   listOrdersHandler,
+  getOrderDetailHandler,
+  listOrderSagasHandler,
   retryOrderHandler,
 } from './controllers/orderController';
 import {
   calculatePricingHandler,
   submitCustomerDetailsHandler,
-  resolveLocationHandler,
 } from './controllers/checkoutController';
 import {
   createRazorpayLinkHandler,
@@ -29,12 +32,12 @@ import {
   getSettingsHandler,
   updateSettingsHandler,
   testRazorpayHandler,
-  testGeocodingHandler,
 } from './controllers/settingsController';
 import { getMerchantSettings, loadMerchantSettings } from './services/settingsService';
 
 await initializeDatabase();
 await loadMerchantSettings();
+await ensureLocalFirebaseAdminSeeded();
 
 const port = Number(process.env.PORT) || 4000;
 
@@ -61,25 +64,33 @@ export const app = new Elysia()
     };
   })
   .post('/api/admin/login', loginAdminHandler)
-  .get('/api/admin/me', getAdminMeHandler)
-  .get('/api/admin/settings', getSettingsHandler)
-  .put('/api/admin/settings', updateSettingsHandler)
-  .post('/api/admin/settings/test-razorpay', testRazorpayHandler)
-  .post('/api/admin/settings/test-geocoding', testGeocodingHandler)
-  .post('/api/orders/generate-link', generateLinkHandler)
-  .get('/api/orders/next-id', getNextOrderIdHandler)
+  .group('/api/admin', (adminApp) =>
+    adminApp
+      .onBeforeHandle(requireAdminBeforeHandle)
+      .get('/me', getAdminMeHandler)
+      .get('/settings', getSettingsHandler)
+      .put('/settings', updateSettingsHandler)
+      .post('/settings/test-razorpay', testRazorpayHandler)
+      .get('/orders', listOrdersHandler)
+      .get('/orders/:id', getOrderDetailHandler)
+      .get('/sagas/:orderId', listOrderSagasHandler)
+      .post('/orders/:id/retry', retryOrderHandler)
+      .patch('/orders/:id/confirm-upi', confirmUpiHandler)
+      .patch('/orders/:id/confirm-bank', confirmBankHandler)
+  )
+  .post('/api/orders/generate-link', generateLinkHandler, {
+    beforeHandle: requireAdminBeforeHandle,
+  })
+  .get('/api/orders/next-id', getNextOrderIdHandler, {
+    beforeHandle: requireAdminBeforeHandle,
+  })
   .get('/api/orders/:identifierId', lookupOrderHandler)
-  .get('/api/admin/orders', listOrdersHandler)
-  .post('/api/admin/orders/:id/retry', retryOrderHandler)
   .post('/api/orders/:identifierId/calculate-pricing', calculatePricingHandler)
   .post('/api/orders/:identifierId/customer-details', submitCustomerDetailsHandler)
-  .post('/api/location/resolve-state', resolveLocationHandler)
   .post('/api/orders/:identifierId/razorpay-link', createRazorpayLinkHandler)
   .post('/api/orders/:identifierId/verify-razorpay', verifyRazorpayPaymentHandler)
   .post('/api/orders/:identifierId/mark-upi-paid', markUpiPaidHandler)
-  .patch('/api/admin/orders/:id/confirm-upi', confirmUpiHandler)
   .post('/api/orders/:identifierId/mark-bank-paid', markBankPaidHandler)
-  .patch('/api/admin/orders/:id/confirm-bank', confirmBankHandler)
   .post('/api/orders/:identifierId/activate-trial', activateFreeTrialHandler)
   .post('/api/webhooks/razorpay', handleRazorpayWebhook);
 

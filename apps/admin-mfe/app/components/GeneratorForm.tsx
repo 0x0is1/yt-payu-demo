@@ -1,215 +1,334 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
-import { Button } from '@/components/ui/button';
-import { RefreshCw, Send, Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Group,
+  NativeSelect,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  UnstyledButton,
+} from '@mantine/core';
+import {
+  IconAlertCircle,
+  IconBolt,
+  IconCurrencyRupee,
+  IconGlobe,
+  IconLinkPlus,
+  IconMapPin,
+} from '@tabler/icons-react';
+import { useAuth } from '../../hooks/useAuth';
+import { Badge, Button, Card, Notify } from '../../components/ui';
+import { neutral } from '../../styles/tokens';
 
-interface GeneratorFormProps {
-  onSuccess: (result: any) => void;
+const DURATION_OPTIONS = [
+  { label: '1 Month', value: '1 Month' },
+  { label: '2 Months', value: '2 Months' },
+  { label: '3 Months', value: '3 Months' },
+  { label: '6 Months', value: '6 Months' },
+  { label: '12 Months', value: '12 Months' },
+  { label: 'Free Trial', value: 'Free Trial' },
+];
+
+const EXPIRY_OPTIONS = [
+  { label: '30 Minutes', value: '30' },
+  { label: '2 Hours', value: '120' },
+  { label: '24 Hours', value: '1440' },
+  { label: '7 Days', value: '10080' },
+  { label: 'No Expiry', value: '0' },
+];
+
+const AMOUNT_PRESETS = [500, 1000, 2500, 5000];
+
+export interface GeneratedOrderResult {
+  order: {
+    id: string;
+    identifierId: string;
+    baseAmount: number;
+    gstRate?: number;
+    totalAmount?: number;
+    razorpayFee?: number;
+    isForeign?: boolean;
+    programDuration?: string;
+    isFreeTrial?: boolean;
+    status: string;
+    expiresAt?: string | null;
+  };
+  pricing?: {
+    gstRate: number;
+    gstAmount: number;
+    totalAmount: number;
+    razorpayFee: number;
+    razorpayTotal: number;
+    isForeign: boolean;
+  };
+  paymentLink: string;
 }
 
-export function GeneratorForm({ onSuccess }: GeneratorFormProps) {
-  const [amount, setAmount] = useState<string>('1000');
+export function GeneratorForm({
+  onGenerated,
+}: {
+  onGenerated: (result: GeneratedOrderResult) => void;
+}) {
+  const { getAuthToken } = useAuth();
+  const [nextOrderId, setNextOrderId] = useState<string>('ORD-...');
   const [programDuration, setProgramDuration] = useState<string>('1 Month');
-  const [orderId, setOrderId] = useState<string>('');
-  const [expiryMinutes, setExpiryMinutes] = useState<number>(1440);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [customerRegime, setCustomerRegime] = useState<'india' | 'foreign'>('india');
+  const [amount, setAmount] = useState<string>('1000');
+  const [expiry, setExpiry] = useState<string>('1440');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchNextOrderId = async () => {
+  const isFreeTrial = programDuration === 'Free Trial';
+  const isForeign = customerRegime === 'foreign';
+
+  const loadNextOrderId = useCallback(async () => {
     try {
+      const authToken = await getAuthToken();
+      if (!authToken) return;
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-      const res = await fetch(`${backendUrl}/api/orders/next-id`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.nextOrderId) {
-          setOrderId(data.nextOrderId);
-        }
+      const res = await fetch(`${backendUrl}/api/orders/next-id`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = await res.json();
+      if (data.success && data.nextOrderId) {
+        setNextOrderId(data.nextOrderId);
       }
     } catch {
-      return;
+      setNextOrderId('Auto');
     }
-  };
+  }, [getAuthToken]);
 
   useEffect(() => {
-    fetchNextOrderId();
-  }, []);
-
-  const handleRefreshOrderId = () => {
-    fetchNextOrderId();
-  };
-
-  const handleDurationChange = (val: string) => {
-    setProgramDuration(val);
-    if (val === 'Free Trial') {
-      setAmount('0');
-    } else if (amount === '0') {
-      setAmount('1000');
-    }
-  };
-
-  const isTrial = programDuration === 'Free Trial';
+    loadNextOrderId();
+  }, [loadNextOrderId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const numAmount = parseFloat(amount);
-    if (isNaN(numAmount) || numAmount < 0) {
-      setError('Please enter a valid amount');
+    const parsedAmount = isFreeTrial ? 0 : Number(amount);
+    if (!isFreeTrial && (Number.isNaN(parsedAmount) || parsedAmount <= 0)) {
+      setError('Enter a valid base amount greater than zero.');
       return;
     }
 
+    setSubmitting(true);
     try {
-      setLoading(true);
+      const authToken = await getAuthToken();
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/orders/generate-link`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({
-          orderId: orderId.trim() || undefined,
-          baseAmount: numAmount,
+          baseAmount: parsedAmount,
           programDuration,
-          isFreeTrial: isTrial,
-          expiryMinutes,
+          isFreeTrial,
+          isForeign,
+          country: isForeign ? 'International' : 'India',
+          nationality: isForeign ? 'Foreign' : 'Indian',
+          expiryMinutes: Number(expiry),
         }),
       });
-
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setError(data?.errors ? JSON.stringify(data.errors) : data?.error || 'Failed to generate link');
-        return;
+        const msg = data.error || 'Failed to generate payment link';
+        setError(msg);
+        Notify.error(msg, 'Generation failed');
+      } else {
+        onGenerated({
+          order: data.order,
+          pricing: data.pricing,
+          paymentLink: data.paymentLink,
+        });
+        Notify.success(`Paylink ${data.order.id} created`, 'Payment Link Ready');
+        loadNextOrderId();
       }
-
-      onSuccess(data);
     } catch (err: any) {
-      setError(err.message || 'Network error occurred');
+      const msg = err?.message || 'Network error generating link';
+      setError(msg);
+      Notify.error(msg, 'Connection Error');
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <Card className="border border-gold-600 bg-white shadow-sm">
-      <CardHeader>
-        <div className="flex items-center justify-between">
-          <div>
-            <CardTitle>Generate Payment Request Link</CardTitle>
-            <CardDescription>
-              Set amount, program duration or trial, and validity. Taxes and customer info are dynamically calculated on member checkout.
-            </CardDescription>
-          </div>
-          {isTrial && (
-            <div className="rounded-full bg-amber-100 border border-gold-600 px-3 py-1 flex items-center space-x-1.5 text-xs font-semibold text-gold-800">
-              <Sparkles className="h-3.5 w-3.5 text-gold-600" />
-              <span>Trial Mode</span>
-            </div>
-          )}
-        </div>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {error && (
-            <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 border border-red-200">
-              {error}
-            </div>
-          )}
+    <Card padding="lg">
+      <Stack gap="lg">
+        <Group justify="space-between" align="center" wrap="wrap">
+          <Stack gap={2}>
+            <Text fw={700} size="md" c={neutral.textPrimary}>
+              Create Payment Link
+            </Text>
+            <Text size="xs" c={neutral.textMuted}>
+              Select Domestic India (flat GST, UPI/Bank) or Foreign (0% extra GST, fixed 2% Razorpay cut).
+            </Text>
+          </Stack>
+          <Badge tone="brand" size="md">
+            Queue Ready ({nextOrderId.replace('ORD-', '#')})
+          </Badge>
+        </Group>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <Label htmlFor="programDuration">Program Duration / Plan *</Label>
-              <Select
-                id="programDuration"
-                value={programDuration}
-                onChange={(e) => handleDurationChange(e.target.value)}
-              >
-                <option value="Free Trial">Free Trial</option>
-                <option value="1 Month">1 Month</option>
-                <option value="2 Months">2 Months</option>
-                <option value="3 Months">3 Months</option>
-                <option value="6 Months">6 Months</option>
-                <option value="12 Months">12 Months</option>
-              </Select>
-              <span className="text-[11px] text-slate-500 block">
-                Select whether this request is for a free trial or paid program enrollment.
-              </span>
-            </div>
+        {error && (
+          <Alert color="red" variant="light" icon={<IconAlertCircle size={18} />}>
+            {error}
+          </Alert>
+        )}
 
-            <div className="space-y-1">
-              <Label htmlFor="amount">Base Amount (INR) *</Label>
-              <Input
-                id="amount"
-                type="number"
-                step="0.01"
-                min="0"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="1000.00"
-                disabled={isTrial}
-                required
-              />
-              <span className="text-[11px] text-slate-500 block">
-                {isTrial ? 'Free trial amount is set to 0.00 INR' : 'Exclusive of location-based taxes calculated dynamically.'}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="orderId">Order ID (Auto-Synced)</Label>
-                <button
+        <form onSubmit={handleSubmit}>
+          <Stack gap="md">
+            <Stack gap={6}>
+              <Text size="sm" fw={600} c={neutral.textPrimary}>
+                Customer Billing Regime
+              </Text>
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+                <UnstyledButton
                   type="button"
-                  onClick={handleRefreshOrderId}
-                  className="text-xs text-gold-600 hover:text-gold-700 flex items-center space-x-1 cursor-pointer"
+                  onClick={() => setCustomerRegime('india')}
+                  aria-pressed={customerRegime === 'india'}
+                  style={{
+                    width: '100%',
+                    minHeight: 58,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: customerRegime === 'india' ? '2px solid #d97706' : `1px solid ${neutral.border}`,
+                    backgroundColor: customerRegime === 'india' ? '#fffbeb' : neutral.surface,
+                    textAlign: 'left',
+                  }}
                 >
-                  <RefreshCw className="h-3 w-3" />
-                  <span>Regenerate</span>
-                </button>
-              </div>
-              <Input
-                id="orderId"
-                value={orderId}
-                onChange={(e) => setOrderId(e.target.value)}
-                placeholder="Auto-generated if blank"
+                  <Group gap={8} wrap="nowrap">
+                    <IconMapPin size={18} color={customerRegime === 'india' ? '#b45309' : '#334155'} />
+                    <Stack gap={2} style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={700} c={neutral.textPrimary}>
+                        India (Domestic)
+                      </Text>
+                      <Text size="xs" c={neutral.textMuted}>
+                        Flat GST • UPI & Bank Transfer
+                      </Text>
+                    </Stack>
+                  </Group>
+                </UnstyledButton>
+
+                <UnstyledButton
+                  type="button"
+                  onClick={() => setCustomerRegime('foreign')}
+                  aria-pressed={customerRegime === 'foreign'}
+                  style={{
+                    width: '100%',
+                    minHeight: 58,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: customerRegime === 'foreign' ? '2px solid #d97706' : `1px solid ${neutral.border}`,
+                    backgroundColor: customerRegime === 'foreign' ? '#fffbeb' : neutral.surface,
+                    textAlign: 'left',
+                  }}
+                >
+                  <Group gap={8} wrap="nowrap">
+                    <IconGlobe size={18} color={customerRegime === 'foreign' ? '#b45309' : '#334155'} />
+                    <Stack gap={2} style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={700} c={neutral.textPrimary}>
+                        Foreign (International)
+                      </Text>
+                      <Text size="xs" c={neutral.textMuted}>
+                        0% Extra GST • 2% Razorpay Cut
+                      </Text>
+                    </Stack>
+                  </Group>
+                </UnstyledButton>
+              </SimpleGrid>
+            </Stack>
+
+            <NativeSelect
+              id="programDuration"
+              label="Program Duration"
+              value={programDuration}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setProgramDuration(val);
+                if (val === 'Free Trial') {
+                  setAmount('0');
+                } else if (amount === '0') {
+                  setAmount('1000');
+                }
+              }}
+              data={DURATION_OPTIONS}
+            />
+
+            <Stack gap="xs">
+              <TextInput
+                id="amount"
+                label="Base Amount (INR)"
+                type="text"
+                inputMode="decimal"
+                disabled={isFreeTrial}
+                value={isFreeTrial ? '0' : amount}
+                onChange={(e) => setAmount(e.currentTarget.value)}
+                placeholder="2500"
+                leftSection={<IconCurrencyRupee size={16} />}
+                required={!isFreeTrial}
               />
-            </div>
+              {!isFreeTrial && (
+                <Group gap={6} wrap="wrap">
+                  {AMOUNT_PRESETS.map((preset) => (
+                    <Button
+                      key={preset}
+                      size="xs"
+                      variant={amount === String(preset) ? 'primary' : 'secondary'}
+                      onClick={() => setAmount(String(preset))}
+                    >
+                      INR {preset}
+                    </Button>
+                  ))}
+                </Group>
+              )}
+            </Stack>
 
-            <div className="space-y-1">
-              <Label htmlFor="expiry">Link Validity Period *</Label>
-              <Select
-                id="expiry"
-                value={expiryMinutes.toString()}
-                onChange={(e) => setExpiryMinutes(Number(e.target.value))}
-              >
-                <option value="0">No Expiry (Never Expires)</option>
-                <option value="30">30 Minutes</option>
-                <option value="120">2 Hours</option>
-                <option value="1440">24 Hours (Default)</option>
-                <option value="10080">7 Days</option>
-              </Select>
-              <span className="text-[11px] text-slate-500 block">
-                Select how long this checkout link remains accessible to the member.
-              </span>
-            </div>
-          </div>
+            <NativeSelect
+              id="expiry"
+              label="Link Expiry Window"
+              value={expiry}
+              onChange={(e) => setExpiry(e.currentTarget.value)}
+              data={EXPIRY_OPTIONS}
+            />
 
-          <div className="pt-4">
+            <Box
+              p="sm"
+              style={{
+                backgroundColor: neutral.surfaceSubtle,
+                border: `1px solid ${neutral.border}`,
+                borderRadius: 8,
+              }}
+            >
+              <Group gap="xs" align="center">
+                <IconBolt size={16} color="#b45309" />
+                <Text size="xs" c={neutral.textSecondary} fw={500}>
+                  {isForeign
+                    ? 'Link pre-configured for Foreign payer: 0% Extra GST + fixed 2% Razorpay gateway cut.'
+                    : 'Link pre-configured for India Domestic payer: configured flat GST + UPI & Bank Transfer.'}
+                </Text>
+              </Group>
+            </Box>
+
             <Button
               type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center space-x-2 py-2.5"
+              variant="primary"
+              size="md"
+              full
+              loading={submitting}
+              leftSection={<IconLinkPlus size={18} />}
             >
-              <Send className="h-4 w-4" />
-              <span>{loading ? 'Generating...' : 'Generate Pay Link'}</span>
+              Generate Pay Link
             </Button>
-          </div>
+          </Stack>
         </form>
-      </CardContent>
+      </Stack>
     </Card>
   );
 }

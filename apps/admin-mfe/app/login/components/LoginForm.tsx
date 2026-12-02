@@ -1,123 +1,189 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useAuth } from '@/hooks/useAuth';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
-import { Lock, Mail, ShieldAlert, KeyRound } from 'lucide-react';
+import {
+  Alert,
+  Box,
+  Group,
+  PasswordInput,
+  Stack,
+  Text,
+  TextInput,
+  ThemeIcon,
+  Title,
+} from '@mantine/core';
+import {
+  IconAlertCircle,
+  IconArrowRight,
+  IconBolt,
+  IconLock,
+  IconReceiptTax,
+  IconShieldCheck,
+} from '@tabler/icons-react';
+import { useAuth } from '../../../hooks/useAuth';
+import { BrandWordmark } from '../../../components/BrandWordmark';
+import { Button, Card, Notify } from '../../../components/ui';
+import { neutral } from '../../../styles/tokens';
+
+const HIGHLIGHTS = [
+  {
+    icon: IconReceiptTax,
+    title: 'Automated GST Engine',
+    detail: 'Real-time intra-state CGST/SGST, inter-state IGST, and zero-rated export rules.',
+  },
+  {
+    icon: IconShieldCheck,
+    title: 'ACID & Saga Orchestration',
+    detail: 'Idempotent Razorpay checkout links, automatic rollback compensation, and full audit logs.',
+  },
+  {
+    icon: IconBolt,
+    title: 'Instant Reconciliation',
+    detail: 'Reconcile UPI claims, direct bank transfers, and webhook captures from one workspace.',
+  },
+];
 
 export function LoginForm() {
-  const { login } = useAuth();
-  const [email, setEmail] = useState('admin@payflow.internal');
-  const [password, setPassword] = useState('AdminPassword123!');
+  const { login, error: authContextError } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSubmitting(true);
-
-    const res = await login(email, password);
+    setLoading(true);
+    const res = await login(email.trim(), password);
+    setLoading(false);
     if (!res.success) {
-      setError(res.error || 'Authentication failed');
-      setSubmitting(false);
+      const msg = res.error || 'Authentication failed';
+      setError(msg);
+      Notify.error(msg, 'Sign-in failed');
+    } else {
+      Notify.success('Signed in to PayLink');
     }
   };
 
-  const handleQuickFill = () => {
-    setEmail('admin@payflow.internal');
-    setPassword('AdminPassword123!');
-    setError(null);
-  };
-
   return (
-    <div className="max-w-md mx-auto">
-      <Card className="border border-slate-200 bg-white shadow-sm">
-        <CardHeader>
-          <div className="flex items-center space-x-2">
-            <div className="h-8 w-8 rounded bg-gold-600 text-white font-bold flex items-center justify-center text-base">
-              P
-            </div>
-            <div>
-              <CardTitle>Merchant Administrator Login</CardTitle>
-              <CardDescription>
-                Sign in to manage payment link generation, requests, and gateway settings.
-              </CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="rounded bg-red-50 p-2.5 text-xs text-red-700 border border-red-200 flex items-center space-x-2">
-                <ShieldAlert className="h-4 w-4 flex-shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
+    <div className="fitos-login-grid">
+      <Box className="fitos-login-left">
+        <Stack gap="xl">
+          <BrandWordmark inverted />
+          <Stack gap="md" mt="md">
+            <Title order={1} c="#ffffff" style={{ fontSize: 'clamp(1.75rem, 3vw, 2.35rem)', lineHeight: 1.15 }}>
+              Unified Paylink Operations & Reconciliation
+            </Title>
+            <Text size="md" c="#cbd5e1" maw={460}>
+              Generate GST-compliant payment links, verify domestic UPI & NEFT settlements, and monitor Razorpay webhook captures.
+            </Text>
+          </Stack>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-email">Admin Email or Username</Label>
-              <div className="relative">
-                <Input
-                  id="admin-email"
-                  type="text"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@payflow.internal"
-                  required
-                />
-              </div>
-            </div>
+          <Stack gap="md" mt="md">
+            {HIGHLIGHTS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Group key={item.title} align="flex-start" wrap="nowrap" gap="md">
+                  <ThemeIcon size={40} radius="md" color="amber" variant="filled">
+                    <Icon size={20} stroke={2} />
+                  </ThemeIcon>
+                  <Stack gap={2}>
+                    <Text fw={700} size="sm" c="#ffffff">
+                      {item.title}
+                    </Text>
+                    <Text size="xs" c="#cbd5e1" maw={420}>
+                      {item.detail}
+                    </Text>
+                  </Stack>
+                </Group>
+              );
+            })}
+          </Stack>
+        </Stack>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="admin-password">Password</Label>
-              <div className="relative">
-                <Input
-                  id="admin-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter administrator password"
-                  required
-                />
-              </div>
-            </div>
+        <Group gap="sm">
+          <IconLock size={16} color="#fbbf24" />
+          <Text size="xs" c="#cbd5e1">
+            PayLink by YourTrainer &bull; Protected by Firebase Auth
+          </Text>
+        </Group>
+      </Box>
 
-            <Button
-              type="submit"
-              disabled={submitting}
-              className="w-full flex items-center justify-center space-x-2 py-2.5 font-semibold"
-            >
-              <Lock className="h-4 w-4" />
-              <span>{submitting ? 'Verifying...' : 'Sign In as Administrator'}</span>
-            </Button>
+      <Box className="fitos-login-right">
+        <Box w="100%" maw={430}>
+          <Box className="fitos-login-mobile-brand">
+            <BrandWordmark />
+          </Box>
 
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-amber-900 flex items-center space-x-1">
-                  <KeyRound className="h-3.5 w-3.5 text-gold-600" />
-                  <span>Fixed Administrator Credentials:</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleQuickFill}
-                  className="text-[11px] text-gold-700 underline font-semibold hover:text-gold-800"
+          <Card padding="lg">
+            <Stack gap="lg">
+              <Stack gap={6}>
+                <Group gap="xs">
+                  <ThemeIcon size={32} radius="md" color="amber" variant="light">
+                    <IconShieldCheck size={18} color="#b45309" />
+                  </ThemeIcon>
+                  <Text size="xs" fw={700} c="#b45309" tt="uppercase" style={{ letterSpacing: 0.6 }}>
+                    Admin Access
+                  </Text>
+                </Group>
+                <Title order={3} c={neutral.textPrimary}>
+                  Merchant Administrator Login
+                </Title>
+                <Text size="sm" c={neutral.textMuted}>
+                  Sign in with your administrator credentials to manage orders, reconciliation, and settings.
+                </Text>
+              </Stack>
+
+              {(error || authContextError) && (
+                <Alert
+                  color="red"
+                  variant="light"
+                  icon={<IconAlertCircle size={18} />}
+                  title="Authentication Error"
                 >
-                  Quick Fill
-                </button>
-              </div>
-              <div className="font-mono text-xs text-slate-700 space-y-0.5">
-                <div>Email: <strong className="text-slate-900">admin@payflow.internal</strong></div>
-                <div>Password: <strong className="text-slate-900">AdminPassword123!</strong></div>
-              </div>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+                  {error || authContextError}
+                </Alert>
+              )}
+
+              <form onSubmit={handleSubmit}>
+                <Stack gap="md">
+                  <TextInput
+                    id="admin-email"
+                    label="Administrator Email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.currentTarget.value)}
+                    placeholder="admin@payflow.internal"
+                    autoComplete="email"
+                  />
+
+                  <PasswordInput
+                    id="admin-password"
+                    label="Password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.currentTarget.value)}
+                    placeholder="Enter administrator password"
+                    autoComplete="current-password"
+                  />
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    full
+                    loading={loading}
+                    rightSection={<IconArrowRight size={18} />}
+                  >
+                    Sign In as Administrator
+                  </Button>
+                </Stack>
+              </form>
+            </Stack>
+          </Card>
+        </Box>
+      </Box>
     </div>
   );
 }
-

@@ -1,109 +1,106 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Modal } from '@/components/ui/modal';
-import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { OrderItem } from '@/context/AdminOrdersContext';
-import { CheckCircle2 } from 'lucide-react';
+import { Alert, Box, Group, Stack, Text, TextInput } from '@mantine/core';
+import { IconAlertCircle, IconBuildingBank } from '@tabler/icons-react';
+import type { OrderItem } from '../../../context/AdminOrdersContext';
+import { Button, Modal, Notify } from '../../../components/ui';
+import { neutral } from '../../../styles/tokens';
 
-interface ConfirmBankModalProps {
-  order: OrderItem | null;
-  isOpen: boolean;
+export function ConfirmBankModal({
+  order,
+  onClose,
+  onConfirm,
+}: {
+  order: OrderItem;
   onClose: () => void;
   onConfirm: (orderId: string, bankReferenceId: string) => Promise<boolean>;
-}
-
-export function ConfirmBankModal({ order, isOpen, onClose, onConfirm }: ConfirmBankModalProps) {
-  const [bankRef, setBankRef] = useState(order?.bankReferenceId || '');
-  const [submitting, setSubmitting] = useState(false);
+}) {
+  const [bankRefId, setBankRefId] = useState(order.bankReferenceId || '');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!order) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bankRef.trim() || bankRef.trim().length < 4) {
-      setError('Please enter a valid Bank UTR / NEFT reference ID (min 4 characters)');
+    if (!bankRefId.trim() || bankRefId.trim().length < 4) {
+      setError('Enter a valid NEFT / IMPS / RTGS UTR reference (minimum 4 characters).');
       return;
     }
 
-    try {
-      setSubmitting(true);
-      setError(null);
-      const success = await onConfirm(order.id, bankRef.trim());
-      if (success) {
-        setBankRef('');
-        onClose();
-      } else {
-        setError('Failed to confirm bank transfer on server');
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error confirming payment');
-    } finally {
-      setSubmitting(false);
+    setLoading(true);
+    setError(null);
+    const ok = await onConfirm(order.id, bankRefId.trim());
+    setLoading(false);
+    if (ok) {
+      Notify.success(`Bank transfer verified for ${order.id}`);
+      onClose();
+    } else {
+      setError('Failed to verify bank transfer.');
+      Notify.error('Failed to verify bank transfer.');
     }
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Confirm Bank Transfer Payment">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <div className="rounded bg-red-50 p-2.5 text-xs text-red-700 border border-red-200">
-            {error}
-          </div>
-        )}
-
-        <div className="rounded-lg bg-amber-50 border border-gold-600 p-3 space-y-1">
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Order ID:</span>
-            <span className="font-mono font-semibold">{order.id}</span>
-          </div>
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Program:</span>
-            <span className="font-semibold text-gold-700">{order.programDuration || 'Standard'}</span>
-          </div>
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Customer:</span>
-            <span className="font-medium">{order.customerName || 'Anonymous'}</span>
-          </div>
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Total Payable:</span>
-            <span className="font-bold text-gold-700">INR {order.totalAmount.toFixed(2)}</span>
-          </div>
-          {order.bankReferenceId && (
-            <div className="flex justify-between text-xs text-slate-700">
-              <span>Customer Claimed UTR:</span>
-              <span className="font-mono font-bold text-slate-900">{order.bankReferenceId}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-1">
-          <Label htmlFor="bankRef">Bank UTR / Transaction Reference ID *</Label>
-          <Input
-            id="bankRef"
-            value={bankRef}
-            onChange={(e) => setBankRef(e.target.value)}
-            placeholder="e.g. HDFC202611234567 or NEFT-XYZ"
-            required
-            autoFocus
-          />
-          <p className="text-xs text-slate-500">
-            Verify receipt in your merchant bank account statement before confirming.
-          </p>
-        </div>
-
-        <div className="flex justify-end space-x-2 pt-2">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>
+    <Modal
+      open
+      onClose={onClose}
+      title="Confirm Direct Bank Transfer"
+      size="sm"
+      footer={
+        <Group gap="xs">
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={submitting} className="flex items-center space-x-1">
-            <CheckCircle2 className="h-4 w-4" />
-            <span>{submitting ? 'Confirming...' : 'Confirm Bank Transfer'}</span>
+          <Button
+            type="submit"
+            variant="success"
+            loading={loading}
+            leftSection={<IconBuildingBank size={16} />}
+            onClick={handleSubmit}
+          >
+            Confirm Bank Settlement
           </Button>
-        </div>
+        </Group>
+      }
+    >
+      <form onSubmit={handleSubmit}>
+        <Stack gap="md">
+          <Box
+            p="sm"
+            style={{
+              backgroundColor: neutral.surfaceSubtle,
+              border: `1px solid ${neutral.border}`,
+              borderRadius: 8,
+            }}
+          >
+            <Stack gap={4}>
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Order Reference: {order.id}
+              </Text>
+              <Text size="sm" fw={700} c={neutral.textPrimary}>
+                Transfer Amount: INR {Number(order.totalAmount || order.baseAmount).toFixed(2)}
+              </Text>
+              <Text size="xs" c={neutral.textSecondary}>
+                Customer: {order.customerName || 'Guest Member'}
+              </Text>
+            </Stack>
+          </Box>
+
+          {error && (
+            <Alert color="red" variant="light" icon={<IconAlertCircle size={16} />}>
+              {error}
+            </Alert>
+          )}
+
+          <TextInput
+            id="bankRefId"
+            label="Bank Transfer UTR / Reference ID"
+            value={bankRefId}
+            onChange={(e) => setBankRefId(e.currentTarget.value)}
+            placeholder="e.g. NEFT20261202001122"
+            required
+          />
+        </Stack>
       </form>
     </Modal>
   );

@@ -1,54 +1,83 @@
+import { desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { orders, paymentAttempts } from '../db/schema';
-import { eq, desc } from 'drizzle-orm';
+import { orders, orderSequences } from '../db/schema';
+import type {
+  DbExecutor,
+  IOrderRepository,
+  IPaymentAttemptRepository,
+  NewOrderRecord,
+  OrderRecord,
+  OrderWithAttempts,
+} from '../interfaces/repositories';
+import { paymentAttemptRepository } from './paymentAttemptRepository';
 
-export interface NewOrderRecord {
-  id: string;
-  identifierId: string;
-  baseAmount: number;
-  programDuration?: string;
-  isFreeTrial?: boolean;
-  gstRate: number;
-  cgst: number;
-  sgst: number;
-  igst: number;
-  totalAmount: number;
-  customerName?: string | null;
-  customerEmail?: string | null;
-  customerPhone?: string | null;
-  addressLine?: string | null;
-  city?: string | null;
-  state?: string | null;
-  country?: string | null;
-  isForeign?: boolean | null;
-  nationality?: string | null;
-  latitude?: number | null;
-  longitude?: number | null;
-  expiresAt?: Date | null;
-}
+export type { NewOrderRecord };
 
-export class OrderRepository {
-  public async getNextOrderId(): Promise<string> {
-    const allOrders = await db.select({ id: orders.id }).from(orders);
+export class OrderRepository implements IOrderRepository {
+  constructor(private readonly attemptRepo: IPaymentAttemptRepository = paymentAttemptRepository) {}
+
+  private async scanMaxOrderSequence(executor: DbExecutor): Promise<number> {
+    const allOrders = await executor.select({ id: orders.id }).from(orders);
     let maxSeq = 0;
     for (const o of allOrders) {
       const match = o.id.match(/^ORD-(\d+)$/i);
       if (match) {
         const num = parseInt(match[1], 10);
-        if (num > maxSeq) {
-          maxSeq = num;
-        }
+        if (num > maxSeq) maxSeq = num;
       }
     }
-    const nextNum = maxSeq + 1;
+    return maxSeq;
+  }
+
+  public async getNextOrderId(): Promise<string> {
+    const maxExisting = await this.scanMaxOrderSequence(db);
+    const seqRows = await db.select().from(orderSequences).where(eq(orderSequences.id, 'orders')).limit(1);
+    const seqVal = seqRows[0]?.nextSeq ?? 1;
+    const nextNum = Math.max(maxExisting + 1, seqVal);
     return `ORD-${String(nextNum).padStart(4, '0')}`;
   }
 
-  public async createOrder(data: NewOrderRecord): Promise<typeof orders.$inferSelect> {
-    const now = new Date();
+  public async allocateNextOrderId(executor?: DbExecutor): Promise<string> {
+    const run = async (exec: DbExecutor): Promise<string> => {
+      const now = new Date();
+      const updated = await exec
+        .update(orderSequences)
+        .set({
+          nextSeq: sql`${orderSequences.nextSeq} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(orderSequences.id, 'orders'))
+        .returning({ allocatedSeq: sql<number>`${orderSequences.nextSeq} - 1` });
 
-    return await db.transaction(async (tx) => {
-      const [newOrder] = await tx
+      if (updated[0]) {
+        const maxExisting = await this.scanMaxOrderSequence(exec);
+        const allocated = Math.max(updated[0].allocatedSeq, maxExisting + 1);
+        if (allocated >= updated[0].allocatedSeq + 1) {
+          await exec
+            .update(orderSequences)
+            .set({ nextSeq: allocated + 1, updatedAt: now })
+            .where(eq(orderSequences.id, 'orders'));
+        }
+        return `ORD-${String(allocated).padStart(4, '0')}`;
+      }
+
+      const maxExisting = await this.scanMaxOrderSequence(exec);
+      const nextNum = maxExisting + 1;
+      await exec
+        .insert(orderSequences)
+        .values({ id: 'orders', nextSeq: nextNum + 1, updatedAt: now })
+        .onConflictDoNothing();
+      return `ORD-${String(nextNum).padStart(4, '0')}`;
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
+  }
+
+  public async createOrder(data: NewOrderRecord, executor?: DbExecutor): Promise<OrderRecord> {
+    const run = async (exec: DbExecutor): Promise<OrderRecord> => {
+      const now = new Date();
+      const [newOrder] = await exec
         .insert(orders)
         .values({
           id: data.id,
@@ -70,6 +99,7 @@ export class OrderRepository {
           country: data.country || 'India',
           isForeign: Boolean(data.isForeign),
           nationality: data.nationality || 'Indian',
+          razorpayFee: data.razorpayFee ?? 0,
           latitude: data.latitude || null,
           longitude: data.longitude || null,
           status: 'pending',
@@ -78,26 +108,32 @@ export class OrderRepository {
           updatedAt: now,
         })
         .returning();
-
       return newOrder;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async findById(id: string): Promise<typeof orders.$inferSelect | undefined> {
-    const rows = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
+  public async findById(id: string, executor?: DbExecutor): Promise<OrderRecord | undefined> {
+    const exec = executor || db;
+    const rows = await exec.select().from(orders).where(eq(orders.id, id)).limit(1);
     return rows[0];
   }
 
-  public async findByIdentifier(identifierId: string): Promise<typeof orders.$inferSelect | undefined> {
-    const rows = await db.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
+  public async findByIdentifier(identifierId: string, executor?: DbExecutor): Promise<OrderRecord | undefined> {
+    const exec = executor || db;
+    const rows = await exec.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
     return rows[0];
   }
 
-  public async findAll(): Promise<Array<typeof orders.$inferSelect & { attempts: (typeof paymentAttempts.$inferSelect)[] }>> {
-    const allOrders = await db.select().from(orders).orderBy(desc(orders.createdAt));
-    const allAttempts = await db.select().from(paymentAttempts).orderBy(desc(paymentAttempts.createdAt));
+  public async findAll(): Promise<OrderWithAttempts[]> {
+    const [allOrders, allAttempts] = await Promise.all([
+      db.select().from(orders).orderBy(desc(orders.createdAt)),
+      this.attemptRepo.findAll(),
+    ]);
 
-    const attemptsByOrderId = new Map<string, (typeof paymentAttempts.$inferSelect)[]>();
+    const attemptsByOrderId = new Map<string, typeof allAttempts>();
     for (const attempt of allAttempts) {
       const list = attemptsByOrderId.get(attempt.orderId) || [];
       list.push(attempt);
@@ -113,6 +149,7 @@ export class OrderRepository {
   public async updatePricingAndLocation(
     identifierId: string,
     data: {
+      gstRate?: number;
       cgst: number;
       sgst: number;
       igst: number;
@@ -121,16 +158,17 @@ export class OrderRepository {
       state?: string;
       country?: string;
       isForeign?: boolean;
-    }
-  ): Promise<typeof orders.$inferSelect | undefined> {
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
-      if (!existing[0]) return undefined;
+    },
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findByIdentifier(identifierId, exec);
+      if (!existing) return undefined;
 
-      const now = new Date();
-      const [updated] = await tx
+      const [updated] = await exec
         .update(orders)
         .set({
+          ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
           cgst: data.cgst,
           sgst: data.sgst,
           igst: data.igst,
@@ -139,13 +177,15 @@ export class OrderRepository {
           ...(data.state !== undefined ? { state: data.state } : {}),
           ...(data.country !== undefined ? { country: data.country } : {}),
           ...(data.isForeign !== undefined ? { isForeign: data.isForeign } : {}),
-          updatedAt: now,
+          updatedAt: new Date(),
         })
         .where(eq(orders.identifierId, identifierId))
         .returning();
-
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
   public async updateCustomerDetails(
@@ -162,19 +202,20 @@ export class OrderRepository {
       nationality?: string;
       latitude?: number | null;
       longitude?: number | null;
+      gstRate?: number;
       cgst: number;
       sgst: number;
       igst: number;
       totalAmount: number;
       razorpayFee: number;
-    }
-  ): Promise<typeof orders.$inferSelect | undefined> {
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
-      if (!existing[0]) return undefined;
+    },
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findByIdentifier(identifierId, exec);
+      if (!existing) return undefined;
 
-      const now = new Date();
-      const [updated] = await tx
+      const [updated] = await exec
         .update(orders)
         .set({
           customerName: data.customerName,
@@ -188,32 +229,35 @@ export class OrderRepository {
           nationality: data.nationality || 'Indian',
           latitude: data.latitude || null,
           longitude: data.longitude || null,
+          ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
           cgst: data.cgst,
           sgst: data.sgst,
           igst: data.igst,
           totalAmount: data.totalAmount,
           razorpayFee: data.razorpayFee,
-          updatedAt: now,
+          updatedAt: new Date(),
         })
         .where(eq(orders.identifierId, identifierId))
         .returning();
-
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async recordPaymentAttempt(orderId: string, platform: string, status: string, referenceData?: string): Promise<void> {
-    const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    await db.transaction(async (tx) => {
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
-        orderId,
-        platform,
-        status,
-        referenceData: referenceData || null,
-        createdAt: new Date(),
-      });
-    });
+  public async recordPaymentAttempt(
+    orderId: string,
+    platform: string,
+    status: string,
+    referenceData?: string,
+    executor?: DbExecutor
+  ): Promise<void> {
+    const run = async (exec: DbExecutor) => {
+      await this.attemptRepo.record(orderId, platform, status, referenceData, exec);
+    };
+    if (executor) return await run(executor);
+    await db.transaction(async (tx) => await run(tx));
   }
 
   public async setRazorpayLink(
@@ -221,11 +265,11 @@ export class OrderRepository {
     linkId: string,
     linkUrl: string,
     razorpayFee: number,
-    razorpayOrderId?: string
+    razorpayOrderId?: string,
+    executor?: DbExecutor
   ): Promise<void> {
-    const now = new Date();
-    await db.transaction(async (tx) => {
-      await tx
+    const run = async (exec: DbExecutor) => {
+      await exec
         .update(orders)
         .set({
           razorpayPaymentLinkId: linkId,
@@ -233,19 +277,22 @@ export class OrderRepository {
           ...(razorpayOrderId ? { razorpayOrderId } : {}),
           razorpayFee,
           paymentMethod: 'razorpay',
-          updatedAt: now,
+          updatedAt: new Date(),
         })
         .where(eq(orders.id, orderId));
-    });
+    };
+
+    if (executor) return await run(executor);
+    await db.transaction(async (tx) => await run(tx));
   }
 
-  public async markUpiPaid(identifierId: string): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
-      if (!existing[0]) return undefined;
+  public async markUpiPaid(identifierId: string, executor?: DbExecutor): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findByIdentifier(identifierId, exec);
+      if (!existing) return undefined;
 
-      const [updated] = await tx
+      const now = new Date();
+      const [updated] = await exec
         .update(orders)
         .set({
           paymentMethod: 'upi',
@@ -256,27 +303,31 @@ export class OrderRepository {
         .where(eq(orders.identifierId, identifierId))
         .returning();
 
-      const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
-        orderId: existing[0].id,
-        platform: 'upi',
-        status: 'claimed_by_customer',
-        referenceData: JSON.stringify({ claimedAt: now.toISOString() }),
-        createdAt: now,
-      });
-
+      await this.attemptRepo.record(
+        existing.id,
+        'upi',
+        'claimed_by_customer',
+        JSON.stringify({ claimedAt: now.toISOString() }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async confirmUpiPayment(orderId: string, upiTransactionId: string): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-      if (!existing[0]) return undefined;
+  public async confirmUpiPayment(
+    orderId: string,
+    upiTransactionId: string,
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findById(orderId, exec);
+      if (!existing) return undefined;
 
-      const [updated] = await tx
+      const now = new Date();
+      const [updated] = await exec
         .update(orders)
         .set({
           status: 'paid',
@@ -288,27 +339,31 @@ export class OrderRepository {
         .where(eq(orders.id, orderId))
         .returning();
 
-      const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
+      await this.attemptRepo.record(
         orderId,
-        platform: 'upi',
-        status: 'confirmed_by_admin',
-        referenceData: JSON.stringify({ upiTransactionId, confirmedAt: now.toISOString() }),
-        createdAt: now,
-      });
-
+        'upi',
+        'confirmed_by_admin',
+        JSON.stringify({ upiTransactionId, confirmedAt: now.toISOString() }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async markBankPaid(identifierId: string, bankReferenceId?: string): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
-      if (!existing[0]) return undefined;
+  public async markBankPaid(
+    identifierId: string,
+    bankReferenceId?: string,
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findByIdentifier(identifierId, exec);
+      if (!existing) return undefined;
 
-      const [updated] = await tx
+      const now = new Date();
+      const [updated] = await exec
         .update(orders)
         .set({
           paymentMethod: 'bank_transfer',
@@ -320,27 +375,31 @@ export class OrderRepository {
         .where(eq(orders.identifierId, identifierId))
         .returning();
 
-      const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
-        orderId: existing[0].id,
-        platform: 'bank_transfer',
-        status: 'claimed_by_customer',
-        referenceData: JSON.stringify({ bankReferenceId: bankReferenceId || null, claimedAt: now.toISOString() }),
-        createdAt: now,
-      });
-
+      await this.attemptRepo.record(
+        existing.id,
+        'bank_transfer',
+        'claimed_by_customer',
+        JSON.stringify({ bankReferenceId: bankReferenceId || null, claimedAt: now.toISOString() }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async confirmBankPayment(orderId: string, bankReferenceId: string): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-      if (!existing[0]) return undefined;
+  public async confirmBankPayment(
+    orderId: string,
+    bankReferenceId: string,
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findById(orderId, exec);
+      if (!existing) return undefined;
 
-      const [updated] = await tx
+      const now = new Date();
+      const [updated] = await exec
         .update(orders)
         .set({
           status: 'paid',
@@ -352,27 +411,28 @@ export class OrderRepository {
         .where(eq(orders.id, orderId))
         .returning();
 
-      const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
+      await this.attemptRepo.record(
         orderId,
-        platform: 'bank_transfer',
-        status: 'confirmed_by_admin',
-        referenceData: JSON.stringify({ bankReferenceId, confirmedAt: now.toISOString() }),
-        createdAt: now,
-      });
-
+        'bank_transfer',
+        'confirmed_by_admin',
+        JSON.stringify({ bankReferenceId, confirmedAt: now.toISOString() }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async activateFreeTrial(identifierId: string): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.identifierId, identifierId)).limit(1);
-      if (!existing[0]) return undefined;
+  public async activateFreeTrial(identifierId: string, executor?: DbExecutor): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findByIdentifier(identifierId, exec);
+      if (!existing) return undefined;
+      if (existing.status === 'paid') return existing;
 
-      const [updated] = await tx
+      const now = new Date();
+      const [updated] = await exec
         .update(orders)
         .set({
           status: 'paid',
@@ -382,32 +442,33 @@ export class OrderRepository {
         .where(eq(orders.identifierId, identifierId))
         .returning();
 
-      const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
-        orderId: existing[0].id,
-        platform: 'free_trial',
-        status: 'activated',
-        referenceData: JSON.stringify({ activatedAt: now.toISOString() }),
-        createdAt: now,
-      });
-
+      await this.attemptRepo.record(
+        existing.id,
+        'free_trial',
+        'activated',
+        JSON.stringify({ activatedAt: now.toISOString() }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
   public async fulfillRazorpayCaptured(
     orderId: string,
     paymentId: string,
-    razorpayOrderId?: string
-  ): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-      if (!existing[0]) return undefined;
-      if (existing[0].status === 'paid') return existing[0];
+    razorpayOrderId?: string,
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findById(orderId, exec);
+      if (!existing) return undefined;
+      if (existing.status === 'paid') return existing;
 
-      const [updated] = await tx
+      const now = new Date();
+      const [updated] = await exec
         .update(orders)
         .set({
           status: 'paid',
@@ -419,29 +480,33 @@ export class OrderRepository {
         .where(eq(orders.id, orderId))
         .returning();
 
-      const attemptId = `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      await tx.insert(paymentAttempts).values({
-        id: attemptId,
+      await this.attemptRepo.record(
         orderId,
-        platform: 'razorpay',
-        status: 'captured',
-        referenceData: JSON.stringify({ paymentId, razorpayOrderId, capturedAt: now.toISOString() }),
-        createdAt: now,
-      });
-
+        'razorpay',
+        'captured',
+        JSON.stringify({ paymentId, razorpayOrderId, capturedAt: now.toISOString() }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 
-  public async retryOrder(orderId: string, additionalMinutes: number = 1440): Promise<typeof orders.$inferSelect | undefined> {
-    const now = new Date();
-    const newExpiresAt = additionalMinutes > 0 ? new Date(now.getTime() + additionalMinutes * 60 * 1000) : null;
+  public async retryOrder(
+    orderId: string,
+    additionalMinutes: number = 1440,
+    executor?: DbExecutor
+  ): Promise<OrderRecord | undefined> {
+    const run = async (exec: DbExecutor) => {
+      const existing = await this.findById(orderId, exec);
+      if (!existing) return undefined;
 
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-      if (!existing[0]) return undefined;
+      const now = new Date();
+      const newExpiresAt = additionalMinutes > 0 ? new Date(now.getTime() + additionalMinutes * 60 * 1000) : null;
 
-      const [updated] = await tx
+      const [updated] = await exec
         .update(orders)
         .set({
           status: 'pending',
@@ -451,9 +516,19 @@ export class OrderRepository {
         .where(eq(orders.id, orderId))
         .returning();
 
+      await this.attemptRepo.record(
+        orderId,
+        'admin',
+        'link_retried',
+        JSON.stringify({ additionalMinutes, expiresAt: newExpiresAt?.toISOString() || null }),
+        exec
+      );
       return updated;
-    });
+    };
+
+    if (executor) return await run(executor);
+    return await db.transaction(async (tx) => await run(tx));
   }
 }
 
-export const orderRepository = new OrderRepository();
+export const orderRepository = new OrderRepository(paymentAttemptRepository);

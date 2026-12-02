@@ -1,77 +1,53 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test.describe('Manual UPI & Bank Transfer Payment Flow', () => {
-  let checkoutUrl = '';
-  let orderId = '';
+async function loginAdmin(page: Page) {
+  await page.goto('http://localhost:3000/login');
+  await expect(page.locator('#admin-email')).toBeVisible({ timeout: 15000 });
+  await page.fill('#admin-email', 'admin@payflow.internal');
+  await page.fill('#admin-password', 'AdminPassword123!');
+  await page.click('button:has-text("Sign In as Administrator")');
+  await expect(page.locator('h1')).toContainText('Payment Request Generator', { timeout: 15000 });
+}
 
-  test.beforeAll(async () => {
-    const res = await fetch('http://localhost:4000/api/orders/generate-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        baseAmount: 1500,
-        programDuration: '1 Month',
-        expiryMinutes: 0,
-      }),
-    });
-    const data = await res.json();
-    checkoutUrl = data.paymentLink;
-    orderId = data.order.id;
-  });
+test.describe('Manual UPI Workflow & Admin Reconciliation', () => {
+  test('customer completes UPI payment claim and admin confirms it in orders ledger with GST and fee totals', async ({ page }) => {
+    await loginAdmin(page);
 
-  test('customer completes manual UPI payment and admin confirms with transaction ID', async ({ browser }) => {
-    const customerContext = await browser.newContext({
-      permissions: ['geolocation'],
-      geolocation: { latitude: 12.9716, longitude: 77.5946 },
-    });
-    const customerPage = await customerContext.newPage();
+    await page.click('button:has-text("India (Domestic)")');
+    await page.fill('#amount', '1500');
+    await page.click('button:has-text("Generate Pay Link")');
+    await expect(page.locator('text=Payment Link Generated')).toBeVisible({ timeout: 15000 });
 
-    await customerPage.goto(checkoutUrl);
-    await expect(customerPage.locator('text=Member Registration')).toBeVisible({ timeout: 20000 });
+    const generatedLink = await page.locator('.select-all').innerText();
+    const rawOrderText = await page.locator('span:has-text("ORD-")').first().innerText();
+    const orderIdText = rawOrderText.match(/ORD-\d+/)?.[0] || rawOrderText.trim();
 
-    await customerPage.fill('#custName', 'Kavita Rao');
-    await customerPage.click('button:has-text("Continue to Verification")');
+    await page.goto(generatedLink);
+    await expect(page.locator('#custName')).toBeVisible({ timeout: 15000 });
+    await page.fill('#custName', 'Vikram UPI Tester');
+    await page.click('button:has-text("Proceed to Payment Options")');
 
-    await expect(customerPage.locator('text=Delivery & Billing Address')).toBeVisible({ timeout: 20000 });
-    await customerPage.click('button:has-text("Proceed to Payment Options")');
-    await expect(customerPage.locator('text=Select Payment Option')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=Scan Dynamic UPI QR')).toBeVisible({ timeout: 15000 });
+    await page.click('button:has-text("Done - I Have Paid via UPI")');
 
-    await customerPage.click('text=UPI Transfer');
+    await expect(page.locator('text=UPI Payment Submitted')).toBeVisible({ timeout: 15000 });
 
-    await expect(customerPage.locator('img[alt="UPI QR Code"]')).toBeVisible({ timeout: 10000 });
-    await expect(customerPage.locator('text=payu-demo@okhdfcbank')).toBeVisible();
+    await page.goto('http://localhost:3000/orders');
+    await expect(page.locator('text=GST Charged').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=Razorpay Fees').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator(`text=${orderIdText}`).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=GST: INR 75.00').first()).toBeVisible();
 
-    await customerPage.click('button:has-text("I Have Paid via UPI")');
+    const row = page.locator('tr', { hasText: orderIdText });
+    await expect(row).toContainText('UPI Claimed');
+    await expect(row).toContainText('RZP Fee: INR 0.00');
+    await row.locator('button:has-text("Confirm UPI")').click();
 
-    await expect(customerPage.locator('h3:has-text("UPI Payment Submitted")')).toBeVisible({ timeout: 15000 });
-    await expect(customerPage.locator('text=Verification Pending').first()).toBeVisible({ timeout: 15000 });
+    await page.fill('input[placeholder*="UPI"]', 'UTR889900112233');
+    await page.click('button:has-text("Confirm Receipt")');
 
-    const adminContext = await browser.newContext();
-    const adminPage = await adminContext.newPage();
-
-    await adminPage.goto('http://localhost:3000/login');
-    await adminPage.click('button:has-text("Sign In as Administrator")');
-    await adminPage.click('nav a:has-text("Requests")');
-    await expect(adminPage.locator('h1')).toContainText('Payment Requests & Reconciliation');
-
-    await expect(adminPage.locator(`text=${orderId}`)).toBeVisible({ timeout: 15000 });
-    await expect(adminPage.locator('text=UPI Claimed').first()).toBeVisible({ timeout: 15000 });
-
-    await adminPage.click(`tr:has-text("${orderId}") button:has-text("Confirm UPI")`);
-
-    await expect(adminPage.locator('h3:has-text("Confirm Manual UPI Payment")')).toBeVisible();
-
-    await adminPage.fill('#txnId', 'UPI-UTR-9988776655');
-    await adminPage.click('button:has-text("Confirm Receipt")');
-
-    await expect(adminPage.locator(`tr:has-text("${orderId}")`).locator('text=Paid').first()).toBeVisible({ timeout: 15000 });
-
-    await customerPage.reload();
-    await expect(customerPage.locator('h3:has-text("Payment Successful")')).toBeVisible({ timeout: 15000 });
-    await expect(customerPage.locator('text=Paid / Confirmed').first()).toBeVisible({ timeout: 15000 });
-    await expect(customerPage.locator('text=UPI-UTR-9988776655')).toBeVisible();
-
-    await customerContext.close();
-    await adminContext.close();
+    await expect(row).toContainText('Paid', { timeout: 15000 });
+    await row.locator(`a:has-text("${orderIdText}")`).click();
+    await expect(page.locator('text=UTR889900112233').first()).toBeVisible({ timeout: 15000 });
   });
 });

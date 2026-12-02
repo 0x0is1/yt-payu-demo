@@ -1,7 +1,6 @@
 import { db } from '../db/client';
 import { merchantSettings } from '../db/schema';
 import { eq } from 'drizzle-orm';
-import { resolveCoordinatesToState } from './geocoding';
 
 export interface MerchantConfig {
   merchantName: string;
@@ -29,7 +28,7 @@ let cachedSettings: MerchantConfig = {
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_2xGYyaqTbp0HNw',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || 'Bj7via42B9PX6GS38kQM6fVq',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || 'rzp_test_whsec_987654321',
-  defaultGstRate: 18.0,
+  defaultGstRate: 5.0,
   updatedAt: Date.now(),
 };
 
@@ -195,25 +194,6 @@ export async function testRazorpayConnectivity(
     return {
       success: false,
       message: `Failed to connect to Razorpay API: ${err.message}`,
-    };
-  }
-}
-
-export async function testGeocodingConnectivity(): Promise<{ success: boolean; message: string; details?: any }> {
-  try {
-    const start = Date.now();
-    const result = await resolveCoordinatesToState(12.9716, 77.5946);
-    const latency = Date.now() - start;
-
-    return {
-      success: true,
-      message: `Geocoding service reachable (${latency}ms): Resolved ${result.state}, ${result.country}`,
-      details: { ...result, latencyMs: latency },
-    };
-  } catch (err: any) {
-    return {
-      success: false,
-      message: `Geocoding service error: ${err.message}`,
     };
   }
 }

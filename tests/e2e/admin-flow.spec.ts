@@ -5,6 +5,8 @@ test.describe('Admin MFE Payment Link Generator & Dashboard', () => {
 
   test('admin can generate a payment link with duration and no expiry option', async ({ page }) => {
     await page.goto('http://localhost:3000/login');
+    await page.fill('#admin-email', 'admin@payflow.internal');
+    await page.fill('#admin-password', 'AdminPassword123!');
     await page.click('button:has-text("Sign In as Administrator")');
 
     await expect(page.locator('h1')).toContainText('Payment Request Generator', { timeout: 15000 });
@@ -28,7 +30,10 @@ test.describe('Admin MFE Payment Link Generator & Dashboard', () => {
 
   test('admin dashboard lists orders with live status and program duration', async ({ page }) => {
     await page.goto('http://localhost:3000/login');
+    await page.fill('#admin-email', 'admin@payflow.internal');
+    await page.fill('#admin-password', 'AdminPassword123!');
     await page.click('button:has-text("Sign In as Administrator")');
+    await expect(page.locator('h1')).toContainText('Payment Request Generator', { timeout: 15000 });
 
     await page.click('nav a:has-text("Requests")');
 

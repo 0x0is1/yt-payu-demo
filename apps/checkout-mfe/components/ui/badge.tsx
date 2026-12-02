@@ -1,30 +1,67 @@
-import * as React from 'react';
-import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+'use client';
 
-export interface BadgeProps extends React.HTMLAttributes<HTMLDivElement> {
-  variant?: 'gold' | 'orange' | 'success' | 'danger' | 'slate';
-}
+import type { CSSProperties, ReactNode } from 'react';
+import { Badge as MantineBadge } from '@mantine/core';
 
-export function Badge({ className, variant = 'gold', ...props }: BadgeProps) {
-  const variants = {
-    gold: 'bg-amber-100 text-gold-700 border-gold-600',
-    orange: 'bg-orange-100 text-orangeAccent-700 border-orangeAccent-600',
-    success: 'bg-emerald-100 text-emerald-800 border-emerald-600',
-    danger: 'bg-rose-100 text-rose-800 border-rose-600',
-    slate: 'bg-slate-100 text-slate-700 border-slate-300',
-  };
+export type BadgeTone =
+  | 'success'
+  | 'danger'
+  | 'warn'
+  | 'info'
+  | 'purple'
+  | 'muted'
+  | 'brand';
 
+const TONE_COLOR: Record<BadgeTone, string> = {
+  success: 'green',
+  danger: 'red',
+  warn: 'amber',
+  info: 'blue',
+  purple: 'grape',
+  muted: 'gray',
+  brand: 'indigo',
+};
+
+export function Badge({
+  children,
+  tone = 'muted',
+  className = '',
+  size = 'sm',
+  style,
+}: {
+  children: ReactNode;
+  tone?: BadgeTone;
+  className?: string;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  style?: CSSProperties;
+}) {
   return (
-    <div
-      className={twMerge(
-        clsx(
-          'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide',
-          variants[variant],
-          className
-        )
-      )}
-      {...props}
-    />
+    <MantineBadge
+      className={className}
+      color={TONE_COLOR[tone]}
+      variant="filled"
+      radius="sm"
+      size={size}
+      style={{
+        flexShrink: 0,
+        whiteSpace: 'nowrap',
+        maxWidth: 'none',
+        ...style,
+      }}
+      styles={{
+        root: {
+          flexShrink: 0,
+          whiteSpace: 'nowrap',
+          maxWidth: 'none',
+        },
+        label: {
+          overflow: 'visible',
+          textOverflow: 'clip',
+          whiteSpace: 'nowrap',
+        },
+      }}
+    >
+      {children}
+    </MantineBadge>
   );
 }

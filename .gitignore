@@ -16,6 +16,7 @@ data/
 *.sqlite-shm
 *.sqlite-wal
 *.db
+*.pdf
 
 test-results/
 playwright-report/
@@ -30,14 +31,34 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 bun.log
+firebase-debug.log*
 
 .env
+.env.local
+.env.development
+.env.production
 .env*.local
+*/.env
+*/.env.local
+*/.env.development
+*/.env.production
+*/.env*.local
+*/*/.env
+*/*/.env.local
+*/*/.env.production
+*/*/.env*.local
 !.env.example
+!*/.env.example
+!*/*/.env.example
 
 .vercel/
 */.vercel/
+*/*/.vercel/
 .turbo/
+
+scratch/
+tools/
+yourtrainer-audit/
 
 .DS_Store
 Thumbs.db

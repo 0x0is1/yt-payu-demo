@@ -1,5 +1,9 @@
 import { adminLoginSchema } from '../validators/schemas';
-import { authenticateAdmin, generateAdminToken, verifyAdminToken } from '../services/authService';
+import {
+  authenticateAdmin,
+  generateAdminToken,
+  verifyBearerAdminToken,
+} from '../services/authService';
 
 export async function loginAdminHandler({ body, set }: { body: unknown; set: any }) {
   const parsed = adminLoginSchema.safeParse(body);
@@ -27,7 +31,13 @@ export async function loginAdminHandler({ body, set }: { body: unknown; set: any
   };
 }
 
-export async function getAdminMeHandler({ headers, set }: { headers: Record<string, string | undefined>; set: any }) {
+export async function getAdminMeHandler({
+  headers,
+  set,
+}: {
+  headers: Record<string, string | undefined>;
+  set: any;
+}) {
   const authHeader = headers['authorization'] || headers['Authorization'];
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     set.status = 401;
@@ -35,7 +45,7 @@ export async function getAdminMeHandler({ headers, set }: { headers: Record<stri
   }
 
   const token = authHeader.slice(7).trim();
-  const user = verifyAdminToken(token);
+  const user = await verifyBearerAdminToken(token);
   if (!user) {
     set.status = 401;
     return { error: 'Invalid or expired session token' };
@@ -46,4 +56,3 @@ export async function getAdminMeHandler({ headers, set }: { headers: Record<stri
     user,
   };
 }
-

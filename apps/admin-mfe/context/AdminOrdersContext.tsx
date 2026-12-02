@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useAuth } from './AuthContext';
 import { useWebSocketContext } from './WebSocketContext';
 
 export interface PaymentAttempt {
@@ -63,52 +64,77 @@ interface AdminOrdersContextType {
 const AdminOrdersContext = createContext<AdminOrdersContextType | undefined>(undefined);
 
 export function AdminOrdersProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, getAuthToken } = useAuth();
   const [orders, setOrders] = useState<OrderItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { lastMessage } = useWebSocketContext();
 
   const fetchOrders = useCallback(async () => {
+    if (!isAuthenticated) {
+      setOrders([]);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
+      const authToken = await getAuthToken();
+      if (!authToken) {
+        setOrders([]);
+        setLoading(false);
+        return;
+      }
+
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-      const res = await fetch(`${backendUrl}/api/admin/orders`);
+      const res = await fetch(`${backendUrl}/api/admin/orders`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
       const data = await res.json();
-      if (data.success && Array.isArray(data.orders)) {
+      if (res.ok && data.success && Array.isArray(data.orders)) {
         setOrders(data.orders);
       } else {
-        setError('Failed to load orders');
+        setError(data?.error || 'Failed to load orders');
       }
     } catch (err: any) {
       setError(err.message || 'Network error fetching orders');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAuthenticated, getAuthToken]);
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      setOrders([]);
+      return;
+    }
     fetchOrders();
-    const interval = setInterval(fetchOrders, 4000);
+    const interval = setInterval(fetchOrders, 6000);
     return () => clearInterval(interval);
-  }, [fetchOrders]);
+  }, [isAuthenticated, fetchOrders]);
 
   useEffect(() => {
-    if (lastMessage) {
+    if (isAuthenticated && lastMessage) {
       fetchOrders();
     }
-  }, [lastMessage, fetchOrders]);
+  }, [isAuthenticated, lastMessage, fetchOrders]);
 
   const retryOrder = async (orderId: string, expiryMinutes: number = 1440): Promise<boolean> => {
     try {
+      const authToken = await getAuthToken();
+      if (!authToken) return false;
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/admin/orders/${orderId}/retry`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ expiryMinutes }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         await fetchOrders();
         return true;
       }
@@ -120,14 +146,19 @@ export function AdminOrdersProvider({ children }: { children: React.ReactNode })
 
   const confirmUpi = async (orderId: string, upiTransactionId: string): Promise<boolean> => {
     try {
+      const authToken = await getAuthToken();
+      if (!authToken) return false;
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/admin/orders/${orderId}/confirm-upi`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ upiTransactionId }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         await fetchOrders();
         return true;
       }
@@ -139,14 +170,19 @@ export function AdminOrdersProvider({ children }: { children: React.ReactNode })
 
   const confirmBank = async (orderId: string, bankReferenceId: string): Promise<boolean> => {
     try {
+      const authToken = await getAuthToken();
+      if (!authToken) return false;
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/admin/orders/${orderId}/confirm-bank`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ bankReferenceId }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         await fetchOrders();
         return true;
       }

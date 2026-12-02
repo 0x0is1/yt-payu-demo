@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useAuth } from './AuthContext';
 
 export interface WebSocketMessage {
   event: string;
@@ -24,39 +25,29 @@ const WebSocketContext = createContext<WebSocketContextType>({
 });
 
 export function WebSocketProvider({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, token } = useAuth();
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-    const wsUrl = process.env.NEXT_PUBLIC_BACKEND_WS_URL || 'ws://localhost:4000/ws/admin';
-    let timeoutId: any;
-    let pollInterval: any;
-    let wsActive = false;
-
-    async function checkHttpHealth() {
-      try {
-        const res = await fetch(`${backendUrl}/api/health`);
-        if (res.ok) {
-          setIsConnected(true);
-        } else {
-          if (!wsActive) setIsConnected(false);
-        }
-      } catch {
-        if (!wsActive) setIsConnected(false);
-      }
+    if (!isAuthenticated || !token || typeof window === 'undefined') {
+      setIsConnected(false);
+      return;
     }
 
-    function connect() {
-      if (typeof window === 'undefined') return;
+    const baseWsUrl = process.env.NEXT_PUBLIC_BACKEND_WS_URL || 'ws://localhost:4000/ws/admin';
+    const wsUrl = `${baseWsUrl}?token=${encodeURIComponent(token)}`;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
 
+    function connect() {
+      if (disposed) return;
       try {
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
         ws.onopen = () => {
-          wsActive = true;
           setIsConnected(true);
         };
 
@@ -70,14 +61,14 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         };
 
         ws.onclose = () => {
-          wsActive = false;
-          checkHttpHealth();
-          timeoutId = setTimeout(connect, 10000);
+          setIsConnected(false);
+          if (!disposed) {
+            timeoutId = setTimeout(connect, 8000);
+          }
         };
 
         ws.onerror = () => {
-          wsActive = false;
-          checkHttpHealth();
+          setIsConnected(false);
           try {
             ws.close();
           } catch {
@@ -85,19 +76,15 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           }
         };
       } catch {
-        wsActive = false;
-        checkHttpHealth();
-        timeoutId = setTimeout(connect, 10000);
+        setIsConnected(false);
       }
     }
 
-    checkHttpHealth();
-    pollInterval = setInterval(checkHttpHealth, 5000);
     connect();
 
     return () => {
-      clearTimeout(timeoutId);
-      clearInterval(pollInterval);
+      disposed = true;
+      if (timeoutId) clearTimeout(timeoutId);
       if (wsRef.current) {
         try {
           wsRef.current.close();
@@ -106,7 +93,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         }
       }
     };
-  }, []);
+  }, [isAuthenticated, token]);
 
   return (
     <WebSocketContext.Provider value={{ isConnected, lastMessage }}>

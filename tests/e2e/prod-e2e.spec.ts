@@ -50,7 +50,7 @@ test.describe('Production Verification on Vercel Live Deployments', () => {
     await page.goto(PROD_PORTAL_URL);
 
     await expect(page.locator('h3:has-text("Direct Checkout Link Required")')).toBeVisible({ timeout: 20000 });
-    await expect(page.locator('text=PayU Checkout')).toBeVisible();
-    await expect(page.locator('text=256-Bit SSL Encrypted')).toBeVisible();
+    await expect(page.locator('text=PayLink').first()).toBeVisible();
+    await expect(page.locator('text=by YourTrainer').first()).toBeVisible();
   });
 });

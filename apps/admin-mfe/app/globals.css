@@ -1,20 +1,178 @@
-@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --bg-main: #FFFFFF;
-  --text-main: #0F172A;
-  --gold-primary: #D97706;
-  --gold-hover: #B45309;
-  --orange-accent: #EA580C;
-  --card-bg: #FFFFFF;
-  --card-border: #E2E8F0;
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
+html,
 body {
-  background-color: #F8FAFC;
-  color: var(--text-main);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background-color: #f7f7f8;
+  color: #0f172a;
+  font-family: var(--font-inter), Inter, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.fitos-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background-color: #f7f7f8;
+}
+
+.fitos-mobile-topbar {
+  display: none;
+}
+
+.fitos-body-layout {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fitos-desktop-sidebar {
+  width: 248px;
+  flex-shrink: 0;
+  height: 100%;
+  background-color: #0f172a;
+  color: #ffffff;
+  z-index: 20;
+  transition: width 0.2s ease;
+  overflow-y: auto;
+}
+
+.fitos-desktop-sidebar.collapsed {
+  width: 72px;
+}
+
+.fitos-main-content {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 28px;
+}
+
+.fitos-page-container {
+  max-width: 1200px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.fitos-login-grid {
   min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+}
+
+.fitos-login-left {
+  background-color: #0f172a;
+  color: #ffffff;
+  padding: 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.fitos-login-right {
+  background-color: #ffffff;
+  padding: 48px 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fitos-login-mobile-brand {
+  display: none;
+}
+
+.mantine-Modal-root,
+.mantine-Drawer-root {
+  z-index: 1000;
+}
+
+.mantine-Modal-content,
+.mantine-Drawer-content {
+  background-color: #ffffff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+}
+
+@media (max-width: 860px) {
+  .fitos-login-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .fitos-login-left {
+    display: none;
+  }
+
+  .fitos-login-right {
+    padding: 24px 16px;
+    align-items: flex-start;
+  }
+
+  .fitos-login-mobile-brand {
+    display: flex;
+    margin-bottom: 20px;
+  }
+}
+
+@media (max-width: 768px) {
+  .fitos-mobile-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 54px;
+    flex-shrink: 0;
+    padding: 0 14px;
+    background-color: #0f172a;
+    color: #ffffff;
+    z-index: 40;
+  }
+
+  .fitos-desktop-sidebar {
+    display: none;
+  }
+
+  .fitos-body-layout {
+    flex-direction: column;
+    height: calc(100vh - 54px);
+    height: calc(100dvh - 54px);
+    overflow: hidden;
+  }
+
+  .fitos-main-content {
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 16px 14px;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
 }

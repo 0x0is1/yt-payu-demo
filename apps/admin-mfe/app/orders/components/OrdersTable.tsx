@@ -1,256 +1,403 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { OrderItem } from '@/context/AdminOrdersContext';
-import { RefreshCw, ExternalLink, History, CheckCircle, Search, Building } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { Group, Stack, Text } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
+import {
+  IconCheck,
+  IconClock,
+  IconCurrencyRupee,
+  IconEye,
+  IconFileInvoice,
+  IconHistory,
+  IconRefresh,
+} from '@tabler/icons-react';
+import { useAdminOrders, type OrderItem } from '../../../context/AdminOrdersContext';
+import {
+  Badge,
+  Button,
+  Card,
+  DataTable,
+  EmptyState,
+  FilterBar,
+  FilterChip,
+  Notify,
+  PageSkeleton,
+  SearchInput,
+  Stat,
+  StatGrid,
+  orderStatusTone,
+  type Column,
+} from '../../../components/ui';
+import { ConfirmUpiModal } from './ConfirmUpiModal';
+import { ConfirmBankModal } from './ConfirmBankModal';
+import { AttemptsModal } from './AttemptsModal';
+import { neutral } from '../../../styles/tokens';
 
-interface OrdersTableProps {
-  orders: OrderItem[];
-  loading: boolean;
-  onRefresh?: () => void;
-  onRetry: (orderId: string) => Promise<boolean>;
-  onOpenConfirmUpi: (order: OrderItem) => void;
-  onOpenConfirmBank: (order: OrderItem) => void;
-  onOpenAttempts: (order: OrderItem) => void;
+type FilterTab = 'all' | 'paid' | 'pending_review' | 'created' | 'expired';
+
+function formatStatusLabel(status: string): string {
+  if (status === 'paid') return 'Paid';
+  if (status === 'trial_active') return 'Trial Active';
+  if (status === 'upi_claimed' || status === 'upi_marked_paid') return 'UPI Claimed';
+  if (status === 'bank_claimed' || status === 'bank_marked_paid') return 'Bank Claimed';
+  if (status === 'expired') return 'Expired';
+  return 'Created';
 }
 
-export function OrdersTable({
-  orders,
-  loading,
-  onRefresh,
-  onRetry,
-  onOpenConfirmUpi,
-  onOpenConfirmBank,
-  onOpenAttempts,
-}: OrdersTableProps) {
+function isOrderExpired(order: OrderItem): boolean {
+  if (order.status === 'expired') return true;
+  if (!order.expiresAt || order.status === 'paid' || order.status === 'trial_active') return false;
+  return new Date(order.expiresAt).getTime() < Date.now();
+}
+
+function computeOrderAmounts(order: OrderItem) {
+  const base = Number(order.baseAmount || 0);
+  const totalWithGst = Number(order.totalAmount ?? base);
+  const gstCharged = Math.max(0, Math.round((totalWithGst - base) * 100) / 100);
+  const razorpayFee = Number(order.razorpayFee || 0);
+  const finalWithFees =
+    order.paymentMethod === 'razorpay' || order.isForeign
+      ? Math.round((totalWithGst + razorpayFee) * 100) / 100
+      : totalWithGst;
+  return { base, gstCharged, totalWithGst, razorpayFee, finalWithFees };
+}
+
+export function OrdersTable() {
+  const { orders, loading, fetchOrders, retryOrder, confirmUpi, confirmBank } = useAdminOrders();
+  const isMobile = useMediaQuery('(max-width: 768px)', false, { getInitialValueInEffect: true });
   const [search, setSearch] = useState('');
-  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<FilterTab>('all');
+  const [upiModalOrder, setUpiModalOrder] = useState<OrderItem | null>(null);
+  const [bankModalOrder, setBankModalOrder] = useState<OrderItem | null>(null);
+  const [attemptsOrder, setAttemptsOrder] = useState<OrderItem | null>(null);
 
-  const filteredOrders = orders.filter((order) => {
-    const term = search.toLowerCase();
-    return (
-      order.id.toLowerCase().includes(term) ||
-      (order.customerName || '').toLowerCase().includes(term) ||
-      (order.programDuration || '').toLowerCase().includes(term) ||
-      order.identifierId.toLowerCase().includes(term)
+  const stats = useMemo(() => {
+    const paidOrders = orders.filter((o) => o.status === 'paid' || o.status === 'trial_active');
+    const pendingCount = orders.filter(
+      (o) =>
+        o.status === 'upi_claimed' ||
+        o.status === 'bank_claimed' ||
+        o.status === 'upi_marked_paid' ||
+        o.status === 'bank_marked_paid'
+    ).length;
+    const totalGstCharged = orders.reduce((acc, o) => acc + computeOrderAmounts(o).gstCharged, 0);
+    const totalRazorpayFees = orders.reduce(
+      (acc, o) =>
+        acc + (o.paymentMethod === 'razorpay' || o.isForeign ? computeOrderAmounts(o).razorpayFee : 0),
+      0
     );
-  });
+    const expiredCount = orders.filter((o) => isOrderExpired(o)).length;
+    return {
+      total: orders.length,
+      paidCount: paidOrders.length,
+      pendingCount,
+      expiredCount,
+      totalGstCharged,
+      totalRazorpayFees,
+    };
+  }, [orders]);
 
-  const handleRetryClick = async (orderId: string) => {
-    setRetryingId(orderId);
-    await onRetry(orderId);
-    setRetryingId(null);
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      const expired = isOrderExpired(order);
+      if (statusFilter === 'paid' && order.status !== 'paid' && order.status !== 'trial_active') {
+        return false;
+      }
+      if (
+        statusFilter === 'pending_review' &&
+        order.status !== 'upi_claimed' &&
+        order.status !== 'bank_claimed' &&
+        order.status !== 'upi_marked_paid' &&
+        order.status !== 'bank_marked_paid'
+      ) {
+        return false;
+      }
+      if (statusFilter === 'created' && (order.status !== 'created' || expired)) {
+        return false;
+      }
+      if (statusFilter === 'expired' && !expired) {
+        return false;
+      }
+
+      if (!search.trim()) return true;
+      const q = search.trim().toLowerCase();
+      return (
+        order.id.toLowerCase().includes(q) ||
+        order.identifierId.toLowerCase().includes(q) ||
+        (order.customerName || '').toLowerCase().includes(q) ||
+        (order.customerEmail || '').toLowerCase().includes(q)
+      );
+    });
+  }, [orders, search, statusFilter]);
+
+  const handleRetry = async (orderId: string) => {
+    const ok = await retryOrder(orderId, 1440);
+    if (ok) {
+      Notify.success(`Extended expiry (+24h) for ${orderId}`);
+    } else {
+      Notify.error(`Could not extend ${orderId}`);
+    }
   };
 
-  const getStatusBadge = (order: OrderItem) => {
-    const isExpired = order.expiresAt
-      ? new Date(order.expiresAt).getTime() < Date.now() && order.status === 'pending'
-      : false;
+  if (loading && orders.length === 0) {
+    return <PageSkeleton rows={5} />;
+  }
 
-    if (order.status === 'paid') {
-      return <Badge variant="success">Paid</Badge>;
-    }
-    if (order.status === 'upi_claimed') {
-      return <Badge variant="orange">UPI Claimed</Badge>;
-    }
-    if (order.status === 'bank_claimed') {
-      return <Badge variant="orange">Bank Claimed</Badge>;
-    }
-    if (isExpired || order.status === 'expired') {
-      return <Badge variant="danger">Expired</Badge>;
-    }
-    return <Badge variant="gold">Pending</Badge>;
-  };
+  const columns: Column<OrderItem>[] = [
+    {
+      key: 'id',
+      header: 'Order ID',
+      render: (order) => (
+        <Stack gap={2}>
+          <Link
+            href={`/orders/${order.id}`}
+            style={{ fontWeight: 700, color: '#0f172a', textDecoration: 'none' }}
+          >
+            {order.id}
+          </Link>
+          <Text size="xs" c={neutral.textMuted}>
+            {order.programDuration || '1 Month'}
+          </Text>
+        </Stack>
+      ),
+    },
+    {
+      key: 'customer',
+      header: 'Customer',
+      render: (order) => (
+        <Stack gap={2}>
+          <Text size="sm" fw={600} c={neutral.textPrimary}>
+            {order.customerName || 'Awaiting Customer'}
+          </Text>
+          <Text size="xs" c={neutral.textMuted}>
+            {order.isForeign ? 'International (0% Extra GST)' : 'Domestic India'}
+          </Text>
+        </Stack>
+      ),
+    },
+    {
+      key: 'amounts',
+      header: 'Base, GST & Razorpay Fee',
+      render: (order) => {
+        const { base, gstCharged, razorpayFee, finalWithFees } = computeOrderAmounts(order);
+        return (
+          <Stack gap={2}>
+            <Text size="sm" fw={700} c={neutral.textPrimary}>
+              {order.isFreeTrial ? 'Free Trial (INR 0.00)' : `INR ${base.toFixed(2)}`}
+            </Text>
+            <Text size="xs" c={neutral.textMuted}>
+              GST: INR {gstCharged.toFixed(2)} &bull; RZP Fee: INR {razorpayFee.toFixed(2)}
+            </Text>
+            <Text size="xs" fw={700} c="#b45309">
+              Total: INR {finalWithFees.toFixed(2)}
+            </Text>
+          </Stack>
+        );
+      },
+    },
+    {
+      key: 'status',
+      header: 'Status & Expiry',
+      render: (order) => {
+        const expired = isOrderExpired(order);
+        const displayStatus = expired ? 'expired' : order.status;
+        return (
+          <Stack gap={4} align="flex-start">
+            <Badge tone={orderStatusTone(displayStatus)}>{formatStatusLabel(displayStatus)}</Badge>
+            <Text size="xs" c={neutral.textMuted}>
+              {order.expiresAt ? new Date(order.expiresAt).toLocaleDateString() : 'No Expiry'}
+            </Text>
+          </Stack>
+        );
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (order) => {
+        const expired = isOrderExpired(order);
+        return (
+          <Group gap={6} justify="flex-end" wrap="wrap">
+            {(order.status === 'upi_claimed' || order.status === 'upi_marked_paid') && (
+              <Button size="xs" variant="primary" onClick={() => setUpiModalOrder(order)}>
+                Confirm UPI
+              </Button>
+            )}
+            {(order.status === 'bank_claimed' || order.status === 'bank_marked_paid') && (
+              <Button size="xs" variant="primary" onClick={() => setBankModalOrder(order)}>
+                Confirm Bank
+              </Button>
+            )}
+            {expired && (
+              <Button
+                size="xs"
+                variant="secondary"
+                leftSection={<IconRefresh size={14} />}
+                onClick={() => handleRetry(order.id)}
+              >
+                Retry +24h
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="secondary"
+              leftSection={<IconHistory size={14} />}
+              onClick={() => setAttemptsOrder(order)}
+            >
+              Attempts ({order.attempts.length})
+            </Button>
+            <Link href={`/orders/${order.id}`} style={{ textDecoration: 'none' }}>
+              <Button size="xs" variant="ghost" leftSection={<IconEye size={14} />}>
+                View
+              </Button>
+            </Link>
+          </Group>
+        );
+      },
+    },
+  ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2 w-full max-w-md">
-          <div className="relative w-full">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Order ID, Duration..."
-              className="pl-9"
-            />
-          </div>
-          {onRefresh && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onRefresh}
-              className="flex items-center gap-1.5 flex-shrink-0"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
-          )}
-        </div>
-        <span className="text-xs text-slate-500 font-medium">
-          Showing {filteredOrders.length} of {orders.length} requests
-        </span>
-      </div>
+    <Stack gap="lg">
+      <StatGrid cols={4}>
+        <Stat label="Total Requests" value={stats.total} tone="brand" icon={<IconFileInvoice size={18} />} />
+        <Stat label="Paid & Trials" value={stats.paidCount} tone="success" icon={<IconCheck size={18} />} />
+        <Stat
+          label="GST Charged"
+          value={`INR ${stats.totalGstCharged.toFixed(2)}`}
+          tone="warn"
+          icon={<IconClock size={18} />}
+        />
+        <Stat
+          label="Razorpay Fees"
+          value={`INR ${stats.totalRazorpayFees.toFixed(2)}`}
+          tone="info"
+          icon={<IconCurrencyRupee size={18} />}
+        />
+      </StatGrid>
 
-      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden shadow-sm">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Order ID & Program</TableHead>
-              <TableHead>Customer</TableHead>
-              <TableHead>Location</TableHead>
-              <TableHead>Base & Taxes</TableHead>
-              <TableHead>Total (INR)</TableHead>
-              <TableHead>Validity</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Attempts</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading && orders.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={9} className="text-center py-8 text-slate-500">
-                  Loading payment requests...
-                </TableCell>
-              </TableRow>
-            ) : filteredOrders.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={9} className="text-center py-8 text-slate-500">
-                  No payment requests found matching your search.
-                </TableCell>
-              </TableRow>
+      <Card padding="md">
+        <FilterBar>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            onClear={() => setSearch('')}
+            placeholder="Search Order ID, customer name, email..."
+          />
+          <Button variant="secondary" leftSection={<IconRefresh size={16} />} onClick={fetchOrders}>
+            Refresh
+          </Button>
+        </FilterBar>
+
+        <Group gap="xs" wrap="wrap" mb="md">
+          <FilterChip label="All" count={orders.length} active={statusFilter === 'all'} onClick={() => setStatusFilter('all')} />
+          <FilterChip label="Paid" count={stats.paidCount} active={statusFilter === 'paid'} onClick={() => setStatusFilter('paid')} />
+          <FilterChip
+            label="Pending Review"
+            count={stats.pendingCount}
+            active={statusFilter === 'pending_review'}
+            onClick={() => setStatusFilter('pending_review')}
+          />
+          <FilterChip label="Active Links" active={statusFilter === 'created'} onClick={() => setStatusFilter('created')} />
+          <FilterChip
+            label="Expired"
+            count={stats.expiredCount}
+            active={statusFilter === 'expired'}
+            onClick={() => setStatusFilter('expired')}
+          />
+        </Group>
+
+        {!isMobile ? (
+          <DataTable
+            rows={filteredOrders}
+            columns={columns}
+            rowKey={(o) => o.id}
+            empty={
+              <EmptyState
+                title="No matching payment requests"
+                description="Generate a new paylink or clear active search filters."
+              />
+            }
+          />
+        ) : (
+          <Stack gap="sm">
+            {filteredOrders.length === 0 ? (
+              <EmptyState
+                title="No matching payment requests"
+                description="Generate a new paylink or clear active search filters."
+              />
             ) : (
               filteredOrders.map((order) => {
-                const isExpired = order.expiresAt
-                  ? new Date(order.expiresAt).getTime() < Date.now() && order.status === 'pending'
-                  : false;
-                const checkoutBaseUrl = process.env.NEXT_PUBLIC_CHECKOUT_URL || 'http://localhost:3001';
-                const payUrl = `${checkoutBaseUrl}/pay/${order.identifierId}`;
-
+                const expired = isOrderExpired(order);
+                const displayStatus = expired ? 'expired' : order.status;
+                const { base, gstCharged, razorpayFee, finalWithFees } = computeOrderAmounts(order);
                 return (
-                  <TableRow key={order.id}>
-                    <TableCell>
-                      <div className="font-mono text-xs font-semibold text-slate-900">{order.id}</div>
-                      <div className="flex items-center space-x-1 mt-0.5">
-                        <Badge variant={order.isFreeTrial ? 'orange' : 'slate'} className="text-[10px]">
-                          {order.programDuration || '1 Month'}
-                        </Badge>
-                      </div>
-                    </TableCell>
-
-                    <TableCell>
-                      <div className="font-medium text-slate-900">
-                        {order.customerName || 'Awaiting Customer'}
-                      </div>
-                      <div className="text-xs text-slate-500">{order.customerEmail || 'No email provided'}</div>
-                    </TableCell>
-
-                    <TableCell>
-                      <div className="text-xs text-slate-800">
-                        {order.state || 'Auto on Link Open'}
-                      </div>
-                      <Badge variant={order.isForeign ? 'orange' : 'slate'} className="mt-0.5 text-[10px]">
-                        {order.isForeign ? 'International' : 'Domestic'}
-                      </Badge>
-                    </TableCell>
-
-                    <TableCell>
-                      <div className="text-xs text-slate-700">
-                        Base: INR {order.baseAmount.toFixed(2)}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {order.isForeign ? 'GST: 0% (Export)' : order.igst > 0 ? `IGST: ${order.igst}` : `CGST+SGST: ${order.cgst + order.sgst}`}
-                      </div>
-                    </TableCell>
-
-                    <TableCell>
-                      <span className="font-bold text-slate-900">
-                        INR {order.totalAmount.toFixed(2)}
-                      </span>
-                    </TableCell>
-
-                    <TableCell>
-                      <span className="text-xs font-medium text-slate-600">
-                        {order.expiresAt ? new Date(order.expiresAt).toLocaleString() : 'No Expiry'}
-                      </span>
-                    </TableCell>
-
-                    <TableCell>{getStatusBadge(order)}</TableCell>
-
-                    <TableCell>
-                      <button
-                        type="button"
-                        onClick={() => onOpenAttempts(order)}
-                        className="inline-flex items-center space-x-1 text-xs text-gold-600 hover:text-gold-700 font-medium cursor-pointer"
-                      >
-                        <History className="h-3.5 w-3.5" />
-                        <span>{order.attempts?.length || 0} attempts</span>
-                      </button>
-                    </TableCell>
-
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end space-x-2">
-                        {order.status === 'upi_claimed' && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => onOpenConfirmUpi(order)}
-                            className="flex items-center space-x-1 text-xs"
-                          >
-                            <CheckCircle className="h-3.5 w-3.5" />
-                            <span>Confirm UPI</span>
+                  <Card key={order.id} padding="md">
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="center">
+                        <Link href={`/orders/${order.id}`} style={{ fontWeight: 700, color: '#0f172a', textDecoration: 'none' }}>
+                          {order.id}
+                        </Link>
+                        <Badge tone={orderStatusTone(displayStatus)}>{formatStatusLabel(displayStatus)}</Badge>
+                      </Group>
+                      <Group justify="space-between">
+                        <Text size="sm" fw={600} c={neutral.textPrimary}>
+                          {order.customerName || 'Awaiting Customer'}
+                        </Text>
+                        <Text size="sm" fw={700} c={neutral.textPrimary}>
+                          INR {base.toFixed(2)}
+                        </Text>
+                      </Group>
+                      <Text size="xs" c={neutral.textMuted}>
+                        {order.programDuration || '1 Month'} &bull; GST: INR {gstCharged.toFixed(2)} &bull; RZP Fee: INR {razorpayFee.toFixed(2)}
+                      </Text>
+                      <Group justify="space-between">
+                        <Text size="xs" c={neutral.textMuted}>
+                          {order.expiresAt ? new Date(order.expiresAt).toLocaleDateString() : 'No Expiry'}
+                        </Text>
+                        <Text size="xs" fw={700} c="#b45309">
+                          Total: INR {finalWithFees.toFixed(2)}
+                        </Text>
+                      </Group>
+                      <Group gap="xs" wrap="wrap">
+                        {(order.status === 'upi_claimed' || order.status === 'upi_marked_paid') && (
+                          <Button size="xs" variant="primary" onClick={() => setUpiModalOrder(order)}>
+                            Confirm UPI
                           </Button>
                         )}
-
-                        {order.status === 'bank_claimed' && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => onOpenConfirmBank(order)}
-                            className="flex items-center space-x-1 text-xs"
-                          >
-                            <Building className="h-3.5 w-3.5" />
-                            <span>Confirm Bank</span>
+                        {(order.status === 'bank_claimed' || order.status === 'bank_marked_paid') && (
+                          <Button size="xs" variant="primary" onClick={() => setBankModalOrder(order)}>
+                            Confirm Bank
                           </Button>
                         )}
-
-                        {isExpired && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={retryingId === order.id}
-                            onClick={() => handleRetryClick(order.id)}
-                            className="flex items-center space-x-1 text-xs"
-                          >
-                            <RefreshCw className={`h-3.5 w-3.5 ${retryingId === order.id ? 'animate-spin' : ''}`} />
-                            <span>Retry (+24h)</span>
+                        {expired && (
+                          <Button size="xs" variant="secondary" onClick={() => handleRetry(order.id)}>
+                            Retry +24h
                           </Button>
                         )}
-
-                        <a
-                          href={payUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 text-slate-400 hover:text-gold-600 rounded transition-colors"
-                          title="Open Checkout Link"
-                        >
-                          <ExternalLink className="h-4 w-4" />
-                        </a>
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                        <Button size="xs" variant="secondary" onClick={() => setAttemptsOrder(order)}>
+                          Attempts ({order.attempts.length})
+                        </Button>
+                      </Group>
+                    </Stack>
+                  </Card>
                 );
               })
             )}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+          </Stack>
+        )}
+      </Card>
+
+      {upiModalOrder && (
+        <ConfirmUpiModal order={upiModalOrder} onClose={() => setUpiModalOrder(null)} onConfirm={confirmUpi} />
+      )}
+      {bankModalOrder && (
+        <ConfirmBankModal order={bankModalOrder} onClose={() => setBankModalOrder(null)} onConfirm={confirmBank} />
+      )}
+      {attemptsOrder && <AttemptsModal order={attemptsOrder} onClose={() => setAttemptsOrder(null)} />}
+    </Stack>
   );
 }

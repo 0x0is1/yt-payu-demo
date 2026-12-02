@@ -1,6 +1,6 @@
-import { verifyWebhookSignature } from '../services/razorpay';
-import { orderRepository } from '../repositories/orderRepository';
-import { notificationService } from '../services/notificationService';
+import { razorpayGateway } from '../gateways/razorpayGateway';
+import { fulfillPaymentSaga } from '../sagas/fulfillPaymentSaga';
+import { SagaDomainError } from '../sagas/sagaOrchestrator';
 
 export async function handleRazorpayWebhook({ request, headers, set }: { request: Request; headers: any; set: any }) {
   const signature = headers['x-razorpay-signature'];
@@ -13,7 +13,7 @@ export async function handleRazorpayWebhook({ request, headers, set }: { request
 
   let isValid = false;
   try {
-    isValid = verifyWebhookSignature(rawBody, signature);
+    isValid = razorpayGateway.verifyWebhookSignature(rawBody, signature);
   } catch (err: any) {
     set.status = 500;
     return { success: false, error: err.message };
@@ -46,27 +46,27 @@ export async function handleRazorpayWebhook({ request, headers, set }: { request
     return { success: true, ignored: true, reason: 'Missing order_id or payment_id' };
   }
 
-  const order = await orderRepository.findById(targetOrderId);
-  if (!order) {
-    return { success: true, ignored: true, reason: 'Order not found in database' };
+  try {
+    const result = await fulfillPaymentSaga.execute({
+      kind: 'razorpay_webhook',
+      orderId: targetOrderId,
+      paymentId,
+      razorpayOrderId: rzpOrderId || undefined,
+      amountPaise: paymentEntity?.amount,
+      method: paymentEntity?.method,
+    });
+
+    return {
+      success: true,
+      fulfilled: true,
+      idempotentHit: result.idempotentHit,
+      order: result.order,
+    };
+  } catch (err: any) {
+    if (err instanceof SagaDomainError && err.statusCode === 404) {
+      return { success: true, ignored: true, reason: 'Order not found in database' };
+    }
+    set.status = 500;
+    return { success: false, error: err?.message || 'Webhook processing error' };
   }
-
-  const fulfilled = await orderRepository.fulfillRazorpayCaptured(order.id, paymentId);
-
-  notificationService.broadcast({
-    event: 'PAYMENT_CAPTURED',
-    orderId: order.id,
-    identifierId: order.identifierId,
-    amount: (paymentEntity.amount || 0) / 100,
-    customerName: order.customerName,
-    platform: 'razorpay',
-    timestamp: new Date().toISOString(),
-    data: { paymentId, method: paymentEntity.method },
-  });
-
-  return {
-    success: true,
-    fulfilled: true,
-    order: fulfilled,
-  };
 }

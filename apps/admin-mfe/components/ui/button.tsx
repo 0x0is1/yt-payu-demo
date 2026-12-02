@@ -1,38 +1,77 @@
-import * as React from 'react';
-import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+'use client';
 
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
-  size?: 'sm' | 'md' | 'lg';
+import type { CSSProperties, MouseEventHandler, ReactNode } from 'react';
+import { Button as MantineButton } from '@mantine/core';
+import { neutral } from '../../styles/tokens';
+
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 'subtle' | 'default';
+type Size = 'xs' | 'sm' | 'md' | 'lg';
+
+const VARIANT_PROPS: Record<Variant, { color: string; variant: string }> = {
+  primary: { color: 'amber', variant: 'filled' },
+  secondary: { color: 'gray', variant: 'default' },
+  default: { color: 'gray', variant: 'default' },
+  ghost: { color: 'gray', variant: 'subtle' },
+  subtle: { color: 'gray', variant: 'subtle' },
+  danger: { color: 'red', variant: 'filled' },
+  success: { color: 'green', variant: 'filled' },
+};
+
+export function Button({
+  children,
+  variant = 'secondary',
+  size = 'sm',
+  full = false,
+  className = '',
+  disabled,
+  onClick,
+  type = 'button',
+  leftSection,
+  rightSection,
+  loading,
+  title,
+  style,
+}: {
+  children: ReactNode;
+  variant?: Variant;
+  size?: Size;
+  full?: boolean;
+  className?: string;
+  disabled?: boolean;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+  type?: 'button' | 'submit' | 'reset';
+  leftSection?: ReactNode;
+  rightSection?: ReactNode;
+  loading?: boolean;
+  title?: string;
+  style?: CSSProperties;
+}) {
+  const { color, variant: mv } = VARIANT_PROPS[variant];
+  const isNeutral = variant === 'secondary' || variant === 'default' || variant === 'ghost' || variant === 'subtle';
+
+  return (
+    <MantineButton
+      className={className}
+      color={color}
+      variant={mv}
+      size={size}
+      radius="md"
+      fullWidth={full}
+      disabled={disabled}
+      loading={loading}
+      onClick={onClick}
+      type={type}
+      leftSection={leftSection}
+      rightSection={rightSection}
+      title={title}
+      style={{
+        minHeight: size === 'xs' ? 36 : 44,
+        fontWeight: 600,
+        color: isNeutral ? neutral.textPrimary : '#ffffff',
+        ...style,
+      }}
+    >
+      {children}
+    </MantineButton>
+  );
 }
-
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = 'primary', size = 'md', ...props }, ref) => {
-    const base = 'inline-flex items-center justify-center font-medium rounded-md transition-colors focus:outline-none disabled:opacity-50 disabled:pointer-events-none cursor-pointer';
-
-    const variants = {
-      primary: 'bg-gold-600 text-white hover:bg-gold-700 active:bg-orangeAccent-600 border border-gold-600',
-      secondary: 'bg-orangeAccent-600 text-white hover:bg-orangeAccent-700 active:bg-gold-700 border border-orangeAccent-600',
-      outline: 'bg-white text-gold-600 border border-gold-600 hover:bg-amber-50 active:bg-amber-100',
-      ghost: 'bg-transparent text-slate-700 hover:bg-slate-100 active:bg-slate-200 border border-transparent',
-      danger: 'bg-red-600 text-white hover:bg-red-700 border border-red-600',
-    };
-
-    const sizes = {
-      sm: 'px-3 py-1.5 text-xs',
-      md: 'px-4 py-2 text-sm',
-      lg: 'px-6 py-3 text-base',
-    };
-
-    return (
-      <button
-        ref={ref}
-        className={twMerge(clsx(base, variants[variant], sizes[size], className))}
-        {...props}
-      />
-    );
-  }
-);
-
-Button.displayName = 'Button';

@@ -1,112 +1,203 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Copy, Check, ExternalLink, PlusCircle } from 'lucide-react';
+import { Box, Group, Stack, Text, ThemeIcon, Title } from '@mantine/core';
+import {
+  IconCheck,
+  IconCircleCheck,
+  IconCopy,
+  IconExternalLink,
+  IconPlus,
+} from '@tabler/icons-react';
+import { Badge, Button, Card, Notify } from '../../components/ui';
+import { neutral } from '../../styles/tokens';
+import type { GeneratedOrderResult } from './GeneratorForm';
 
-interface GeneratedLinkCardProps {
-  data: any;
+export function GeneratedLinkCard({
+  result,
+  onReset,
+}: {
+  result: GeneratedOrderResult | null;
   onReset: () => void;
-}
-
-export function GeneratedLinkCard({ data, onReset }: GeneratedLinkCardProps) {
+}) {
   const [copied, setCopied] = useState(false);
 
-  const paymentLink = data?.paymentLink || '';
-  const order = data?.order || {};
-  const pricing = data?.pricing || {};
+  if (!result) {
+    return (
+      <Card padding="lg">
+        <Stack gap="sm" align="flex-start">
+          <Badge tone="muted">Ready</Badge>
+          <Title order={4} c={neutral.textPrimary}>
+            Generated Link Output
+          </Title>
+          <Text size="sm" c={neutral.textMuted}>
+            Submit a payment request on the left to mint an atomic Order ID (`ORD-XXXX`), reserve a paylink token, and distribute the checkout URL.
+          </Text>
+        </Stack>
+      </Card>
+    );
+  }
+
+  const { order, pricing, paymentLink } = result;
+  const expiryLabel = order.expiresAt
+    ? new Date(order.expiresAt).toLocaleString()
+    : 'No Expiry';
+  const gstCharged = pricing
+    ? pricing.gstAmount
+    : Math.max(0, Number(order.totalAmount || order.baseAmount) - Number(order.baseAmount || 0));
+  const rzpFee = pricing ? pricing.razorpayFee : Number(order.razorpayFee || 0);
+  const payableTotal = order.isFreeTrial
+    ? 0
+    : order.isForeign
+      ? pricing?.razorpayTotal ?? Number(order.baseAmount) + rzpFee
+      : pricing?.totalAmount ?? Number(order.totalAmount || order.baseAmount);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(paymentLink);
       setCopied(true);
+      Notify.success('Payment link copied to clipboard');
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      return;
+      Notify.error('Copy failed. Select and copy manually.');
     }
   };
 
   return (
-    <Card className="border border-emerald-600 bg-white shadow-sm">
-      <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-slate-900">Payment Link Generated</CardTitle>
-          <Badge variant="success">Active</Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="rounded-lg bg-amber-50 border border-gold-600 p-4">
-          <label className="text-xs font-semibold uppercase tracking-wider text-gold-700 block mb-1">
-            Checkout URL (Public Token)
-          </label>
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-sm text-slate-800 truncate select-all">
-              {paymentLink}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleCopy}
-              className="flex-shrink-0 flex items-center space-x-1"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  <span className="text-emerald-700 font-semibold">Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy</span>
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+    <Card padding="lg">
+      <Stack gap="md">
+        <Group justify="space-between" align="center" wrap="wrap">
+          <Group gap="xs">
+            <ThemeIcon size={34} radius="md" color="green" variant="filled">
+              <IconCircleCheck size={18} />
+            </ThemeIcon>
+            <Title order={3} c={neutral.textPrimary} style={{ fontSize: 18 }}>
+              Payment Link Generated
+            </Title>
+          </Group>
+          <Badge tone="success">Active</Badge>
+        </Group>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="rounded border border-slate-200 p-3 bg-slate-50">
-            <span className="text-xs text-slate-500 uppercase block">Order ID</span>
-            <span className="font-mono text-sm font-semibold text-slate-900">{order.id}</span>
-          </div>
-
-          <div className="rounded border border-slate-200 p-3 bg-slate-50">
-            <span className="text-xs text-slate-500 uppercase block">Program Plan</span>
-            <span className="text-sm font-semibold text-slate-900">{order.programDuration || '1 Month'}</span>
-          </div>
-
-          <div className="rounded border border-slate-200 p-3 bg-slate-50">
-            <span className="text-xs text-slate-500 uppercase block">Base Amount</span>
-            <span className="text-sm font-semibold text-slate-900">INR {pricing.baseAmount?.toFixed(2)}</span>
-          </div>
-
-          <div className="rounded border border-slate-200 p-3 bg-slate-50">
-            <span className="text-xs text-slate-500 uppercase block">Validity</span>
-            <span className="text-sm font-bold text-gold-600">
-              {order.expiresAt ? new Date(order.expiresAt).toLocaleTimeString() : 'No Expiry'}
-            </span>
-          </div>
-        </div>
-      </CardContent>
-      <CardFooter className="flex justify-between items-center gap-3">
-        <Button variant="outline" onClick={onReset} className="flex items-center space-x-1">
-          <PlusCircle className="h-4 w-4" />
-          <span>Generate Another</span>
-        </Button>
-
-        <a
-          href={paymentLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center space-x-1.5 px-4 py-2 text-sm font-medium rounded-md bg-gold-600 text-white hover:bg-gold-700 transition-colors"
+        <Box
+          p="md"
+          style={{
+            backgroundColor: neutral.surfaceSubtle,
+            border: `1px solid ${neutral.border}`,
+            borderRadius: 8,
+          }}
         >
-          <span>Open Checkout Page</span>
-          <ExternalLink className="h-4 w-4" />
-        </a>
-      </CardFooter>
+          <Stack gap={6}>
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Order Reference
+              </Text>
+              <Text component="span" fw={700} size="sm" c={neutral.textPrimary}>
+                {order.id}
+              </Text>
+            </Group>
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Duration
+              </Text>
+              <Text size="sm" fw={600} c={neutral.textPrimary}>
+                {order.programDuration || '1 Month'}
+              </Text>
+            </Group>
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Regime
+              </Text>
+              <Badge tone={order.isForeign ? 'info' : 'brand'}>
+                {order.isForeign ? 'Foreign (International)' : 'India (Domestic)'}
+              </Badge>
+            </Group>
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Base Amount
+              </Text>
+              <Text size="sm" fw={700} c={neutral.textPrimary}>
+                {order.isFreeTrial ? 'INR 0.00 (Free Trial)' : `INR ${Number(order.baseAmount).toFixed(2)}`}
+              </Text>
+            </Group>
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                GST Charged ({order.isFreeTrial || order.isForeign ? 0 : (order.gstRate ?? pricing?.gstRate ?? 5)}%)
+              </Text>
+              <Text size="sm" fw={600} c={neutral.textPrimary}>
+                INR {gstCharged.toFixed(2)}
+              </Text>
+            </Group>
+            {order.isForeign && !order.isFreeTrial && (
+              <Group justify="space-between" wrap="wrap">
+                <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                  Razorpay Cut (2%)
+                </Text>
+                <Text size="sm" fw={600} c="#b45309">
+                  INR {rzpFee.toFixed(2)}
+                </Text>
+              </Group>
+            )}
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Customer Payable
+              </Text>
+              <Text size="sm" fw={800} c="#b45309">
+                INR {payableTotal.toFixed(2)}
+              </Text>
+            </Group>
+            <Group justify="space-between" wrap="wrap">
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Expiry
+              </Text>
+              <Badge tone={order.expiresAt ? 'info' : 'warn'}>{expiryLabel}</Badge>
+            </Group>
+          </Stack>
+        </Box>
+
+        <Box
+          p="sm"
+          style={{
+            backgroundColor: '#fffbeb',
+            border: '1px solid #fcd34d',
+            borderRadius: 8,
+          }}
+        >
+          <Text size="xs" fw={700} c="#92400e" tt="uppercase" mb={4}>
+            Shareable Checkout URL
+          </Text>
+          <Text
+            component="span"
+            className="select-all"
+            size="sm"
+            fw={600}
+            c={neutral.textPrimary}
+            style={{ wordBreak: 'break-all', display: 'block' }}
+          >
+            {paymentLink}
+          </Text>
+        </Box>
+
+        <Group gap="sm" grow>
+          <Button
+            variant="primary"
+            leftSection={copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
+            onClick={handleCopy}
+          >
+            {copied ? 'Copied Link' : 'Copy Link'}
+          </Button>
+          <Button
+            variant="secondary"
+            leftSection={<IconExternalLink size={16} />}
+            onClick={() => window.open(paymentLink, '_blank', 'noopener,noreferrer')}
+          >
+            Open Checkout
+          </Button>
+        </Group>
+
+        <Button variant="ghost" full leftSection={<IconPlus size={16} />} onClick={onReset}>
+          Create Another Link
+        </Button>
+      </Stack>
     </Card>
   );
 }

@@ -1,103 +1,106 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Modal } from '@/components/ui/modal';
-import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { OrderItem } from '@/context/AdminOrdersContext';
-import { CheckCircle2 } from 'lucide-react';
+import { Alert, Box, Group, Stack, Text, TextInput } from '@mantine/core';
+import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
+import type { OrderItem } from '../../../context/AdminOrdersContext';
+import { Button, Modal, Notify } from '../../../components/ui';
+import { neutral } from '../../../styles/tokens';
 
-interface ConfirmUpiModalProps {
-  order: OrderItem | null;
-  isOpen: boolean;
+export function ConfirmUpiModal({
+  order,
+  onClose,
+  onConfirm,
+}: {
+  order: OrderItem;
   onClose: () => void;
-  onConfirm: (orderId: string, upiTransactionId: string) => Promise<boolean>;
-}
-
-export function ConfirmUpiModal({ order, isOpen, onClose, onConfirm }: ConfirmUpiModalProps) {
-  const [txnId, setTxnId] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  onConfirm: (orderId: string, upiTxnId: string) => Promise<boolean>;
+}) {
+  const [txnId, setTxnId] = useState(order.upiTransactionId || '');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!order) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!txnId.trim() || txnId.trim().length < 4) {
-      setError('Please enter a valid UPI transaction ID (min 4 characters)');
+      setError('Enter a valid UPI Transaction ID / UTR (minimum 4 characters).');
       return;
     }
 
-    try {
-      setSubmitting(true);
-      setError(null);
-      const success = await onConfirm(order.id, txnId.trim());
-      if (success) {
-        setTxnId('');
-        onClose();
-      } else {
-        setError('Failed to confirm UPI payment on server');
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error confirming payment');
-    } finally {
-      setSubmitting(false);
+    setLoading(true);
+    setError(null);
+    const ok = await onConfirm(order.id, txnId.trim());
+    setLoading(false);
+    if (ok) {
+      Notify.success(`UPI receipt confirmed for ${order.id}`);
+      onClose();
+    } else {
+      setError('Failed to confirm UPI payment.');
+      Notify.error('Failed to confirm UPI payment.');
     }
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Confirm Manual UPI Payment">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <div className="rounded bg-red-50 p-2.5 text-xs text-red-700 border border-red-200">
-            {error}
-          </div>
-        )}
-
-        <div className="rounded-lg bg-amber-50 border border-gold-600 p-3 space-y-1">
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Order ID:</span>
-            <span className="font-mono font-semibold">{order.id}</span>
-          </div>
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Customer:</span>
-            <span className="font-medium">{order.customerName || 'Anonymous'}</span>
-          </div>
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Total Payable:</span>
-            <span className="font-bold text-gold-700">INR {order.totalAmount.toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between text-xs text-slate-700">
-            <span>Claimed At:</span>
-            <span>{order.upiMarkedPaidAt ? new Date(order.upiMarkedPaidAt).toLocaleTimeString() : 'Recent'}</span>
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <Label htmlFor="txnId">UPI Ref / UTR / Transaction ID *</Label>
-          <Input
-            id="txnId"
-            value={txnId}
-            onChange={(e) => setTxnId(e.target.value)}
-            placeholder="e.g. 412345678901 or UPI-TXN-XYZ"
-            required
-            autoFocus
-          />
-          <p className="text-xs text-slate-500">
-            Verify receipt in your merchant bank statement before confirming.
-          </p>
-        </div>
-
-        <div className="flex justify-end space-x-2 pt-2">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>
+    <Modal
+      open
+      onClose={onClose}
+      title="Confirm Manual UPI Payment"
+      size="sm"
+      footer={
+        <Group gap="xs">
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={submitting} className="flex items-center space-x-1">
-            <CheckCircle2 className="h-4 w-4" />
-            <span>{submitting ? 'Confirming...' : 'Confirm Receipt'}</span>
+          <Button
+            type="submit"
+            variant="success"
+            loading={loading}
+            leftSection={<IconCheck size={16} />}
+            onClick={handleSubmit}
+          >
+            Confirm Receipt
           </Button>
-        </div>
+        </Group>
+      }
+    >
+      <form onSubmit={handleSubmit}>
+        <Stack gap="md">
+          <Box
+            p="sm"
+            style={{
+              backgroundColor: neutral.surfaceSubtle,
+              border: `1px solid ${neutral.border}`,
+              borderRadius: 8,
+            }}
+          >
+            <Stack gap={4}>
+              <Text size="xs" fw={700} c={neutral.textMuted} tt="uppercase">
+                Order Reference: {order.id}
+              </Text>
+              <Text size="sm" fw={700} c={neutral.textPrimary}>
+                Total Receivable: INR {Number(order.totalAmount || order.baseAmount).toFixed(2)}
+              </Text>
+              <Text size="xs" c={neutral.textSecondary}>
+                Customer: {order.customerName || 'Guest Member'}
+              </Text>
+            </Stack>
+          </Box>
+
+          {error && (
+            <Alert color="red" variant="light" icon={<IconAlertCircle size={16} />}>
+              {error}
+            </Alert>
+          )}
+
+          <TextInput
+            id="txnId"
+            label="UPI Transaction ID / UTR"
+            value={txnId}
+            onChange={(e) => setTxnId(e.currentTarget.value)}
+            placeholder="e.g. UPI-9988776655"
+            required
+          />
+        </Stack>
       </form>
     </Modal>
   );

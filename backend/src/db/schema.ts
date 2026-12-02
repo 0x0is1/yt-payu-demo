@@ -1,4 +1,4 @@
-import { pgTable, text, varchar, doublePrecision, timestamp, boolean } from 'drizzle-orm/pg-core';
+import { pgTable, text, varchar, doublePrecision, timestamp, boolean, integer } from 'drizzle-orm/pg-core';
 
 export const orders = pgTable('orders', {
   id: varchar('id', { length: 64 }).primaryKey(),
@@ -6,7 +6,7 @@ export const orders = pgTable('orders', {
   baseAmount: doublePrecision('base_amount').notNull(),
   programDuration: varchar('program_duration', { length: 64 }).notNull().default('1 Month'),
   isFreeTrial: boolean('is_free_trial').notNull().default(false),
-  gstRate: doublePrecision('gst_rate').notNull().default(18.0),
+  gstRate: doublePrecision('gst_rate').notNull().default(5.0),
   cgst: doublePrecision('cgst').notNull().default(0),
   sgst: doublePrecision('sgst').notNull().default(0),
   igst: doublePrecision('igst').notNull().default(0),
@@ -61,6 +61,26 @@ export const merchantSettings = pgTable('merchant_settings', {
   razorpayKeyId: text('rzp_key_id').notNull().default('rzp_test_2xGYyaqTbp0HNw'),
   razorpayKeySecret: text('rzp_key_secret').notNull().default('Bj7via42B9PX6GS38kQM6fVq'),
   razorpayWebhookSecret: text('rzp_webhook_secret').notNull().default('rzp_test_whsec_987654321'),
-  defaultGstRate: doublePrecision('default_gst_rate').notNull().default(18.0),
+  defaultGstRate: doublePrecision('default_gst_rate').notNull().default(5.0),
+  updatedAt: timestamp('updated_at').notNull(),
+});
+
+export const orderSequences = pgTable('order_sequences', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  nextSeq: integer('next_seq').notNull().default(1),
+  updatedAt: timestamp('updated_at').notNull(),
+});
+
+export const sagaExecutions = pgTable('saga_executions', {
+  id: varchar('id', { length: 64 }).primaryKey(),
+  orderId: varchar('order_id', { length: 64 }),
+  sagaType: varchar('saga_type', { length: 64 }).notNull(),
+  idempotencyKey: varchar('idempotency_key', { length: 128 }).notNull().unique(),
+  status: varchar('status', { length: 32 }).notNull(),
+  currentStep: varchar('current_step', { length: 64 }).notNull(),
+  payload: text('payload'),
+  errorMessage: text('error_message'),
+  compensatedAt: timestamp('compensated_at'),
+  createdAt: timestamp('created_at').notNull(),
   updatedAt: timestamp('updated_at').notNull(),
 });

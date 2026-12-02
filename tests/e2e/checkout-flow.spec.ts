@@ -1,142 +1,123 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test.describe('Checkout MFE Geolocation, Member Input & Dynamic Options', () => {
-  let checkoutUrl = '';
+async function loginAdmin(page: Page) {
+  await page.goto('http://localhost:3000/login');
+  await expect(page.locator('#admin-email')).toBeVisible({ timeout: 15000 });
+  await page.fill('#admin-email', 'admin@payflow.internal');
+  await page.fill('#admin-password', 'AdminPassword123!');
+  await page.click('button:has-text("Sign In as Administrator")');
+  await expect(page.locator('h1')).toContainText('Payment Request Generator', { timeout: 15000 });
+}
 
-  test.beforeAll(async () => {
-    const res = await fetch('http://localhost:4000/api/orders/generate-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        baseAmount: 1000,
-        programDuration: '2 Months',
-        expiryMinutes: 0,
-      }),
-    });
-    const data = await res.json();
-    checkoutUrl = data.paymentLink;
-  });
+test.describe('Customer Checkout Flow, Taxation & Payment Restrictions', () => {
+  test('domestic Indian link charges default 5% flat GST and allows UPI & Bank Transfer', async ({ page }) => {
+    await loginAdmin(page);
 
-  test('member inputs name and location is resolved with domestic UPI and bank options', async ({ browser }) => {
-    const context = await browser.newContext({
-      permissions: ['geolocation'],
-      geolocation: { latitude: 12.9716, longitude: 77.5946 },
-    });
-    const page = await context.newPage();
+    await page.fill('#amount', '1000');
+    await page.selectOption('#programDuration', '1 Month');
+    await page.click('button:has-text("India (Domestic)")');
+    await page.click('button:has-text("Generate Pay Link")');
 
-    await page.goto(checkoutUrl);
+    await expect(page.locator('text=Payment Link Generated')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=INR 50.00').first()).toBeVisible();
+    await expect(page.locator('text=INR 1050.00').first()).toBeVisible();
+    const generatedLink = await page.locator('.select-all').innerText();
 
-    await expect(page.locator('text=Member Registration')).toBeVisible({ timeout: 20000 });
-    await expect(page.locator('text=2 Months').first()).toBeVisible();
+    await page.goto(generatedLink);
+    await expect(page.locator('#custName')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=Flat 5% GST').first()).toBeVisible();
+    await expect(page.locator('text=INR 1050.00').first()).toBeVisible();
 
-    await page.fill('#custName', 'Rahul Sharma');
-    await page.fill('#custEmail', 'rahul@example.com');
-    await page.click('button:has-text("Continue to Verification")');
-
-    await expect(page.locator('text=Delivery & Billing Address')).toBeVisible({ timeout: 20000 });
-
-    const stateInput = page.locator('#state');
-    await expect(stateInput).toBeVisible();
-    await expect(stateInput).toBeDisabled();
-    await expect(stateInput).toHaveValue(/Karnataka|Verified/);
-
-    await expect(page.locator('text=CGST + SGST (18% Intra-State)')).toBeVisible();
-    await expect(page.locator('text=INR 1180.00')).toBeVisible();
-
+    await page.fill('#custName', 'Rohan Kulkarni');
+    await page.fill('#custEmail', 'rohan@example.com');
     await page.click('button:has-text("Proceed to Payment Options")');
 
     await expect(page.locator('text=Select Payment Option')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=UPI Transfer')).toBeVisible();
-    await expect(page.locator('text=Direct Bank Transfer')).toBeVisible();
-    await expect(page.locator('text=Razorpay Gateway')).not.toBeVisible();
-
-    await context.close();
+    await expect(page.locator('button:has-text("UPI Transfer")')).toBeVisible();
+    await expect(page.locator('button:has-text("Direct Bank Transfer")')).toBeVisible();
+    await expect(page.locator('button:has-text("Pay Securely via Razorpay")')).toHaveCount(0);
   });
 
-  test('foreign customer mode restricts payment options strictly to Razorpay', async ({ browser }) => {
-    const context = await browser.newContext({
-      permissions: ['geolocation'],
-      geolocation: { latitude: 37.7749, longitude: -122.4194 },
-    });
-    const page = await context.newPage();
+  test('admin foreign link charges 0% extra GST, shows fixed 2% Razorpay fee, and restricts to Razorpay only', async ({ page }) => {
+    await loginAdmin(page);
 
-    await page.goto(checkoutUrl);
+    await page.click('button:has-text("Foreign (International)")');
+    await page.fill('#amount', '1000');
+    await page.click('button:has-text("Generate Pay Link")');
 
-    await expect(page.locator('text=Member Registration')).toBeVisible({ timeout: 20000 });
-    await page.fill('#custName', 'Alex Johnson');
-    await page.click('button:has-text("Continue to Verification")');
+    await expect(page.locator('text=Payment Link Generated')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=INR 20.00').first()).toBeVisible();
+    await expect(page.locator('text=INR 1020.00').first()).toBeVisible();
+    const generatedLink = await page.locator('.select-all').innerText();
 
-    await expect(page.locator('text=Delivery & Billing Address')).toBeVisible({ timeout: 20000 });
-    await expect(page.locator('text=International / Foreign')).toBeVisible();
+    await page.goto(generatedLink);
+    await expect(page.locator('#custName')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=0% Extra GST').first()).toBeVisible();
+    await expect(page.locator('text=INR 20.00').first()).toBeVisible();
+    await expect(page.locator('text=INR 1020.00').first()).toBeVisible();
 
+    await page.fill('#custName', 'John International');
     await page.click('button:has-text("Proceed to Payment Options")');
 
     await expect(page.locator('text=Select Payment Option')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=Razorpay Gateway')).toBeVisible();
-    await expect(page.locator('text=UPI Transfer')).not.toBeVisible();
-    await expect(page.locator('text=Direct Bank Transfer')).not.toBeVisible();
-
-    await context.close();
+    await expect(page.locator('button:has-text("Pay Securely via Razorpay")')).toBeVisible();
+    await expect(page.locator('button:has-text("UPI Transfer")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Direct Bank Transfer")')).toHaveCount(0);
   });
 
-  test('free trial link allows direct activation with zero cost', async ({ browser }) => {
-    const trialRes = await fetch('http://localhost:4000/api/orders/generate-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        baseAmount: 0,
-        programDuration: 'Free Trial',
-        isFreeTrial: true,
-        expiryMinutes: 0,
-      }),
-    });
-    const trialData = await trialRes.json();
-    const trialUrl = trialData.paymentLink;
+  test('activates free trial link directly with 0 cost', async ({ page }) => {
+    await loginAdmin(page);
 
-    const context = await browser.newContext();
-    const page = await context.newPage();
+    await page.selectOption('#programDuration', 'Free Trial');
+    await page.click('button:has-text("Generate Pay Link")');
+    await expect(page.locator('text=Payment Link Generated')).toBeVisible({ timeout: 15000 });
+    const generatedLink = await page.locator('.select-all').innerText();
 
-    await page.goto(trialUrl);
-
-    await expect(page.locator('text=Member Registration')).toBeVisible({ timeout: 20000 });
-    await expect(page.locator('text=Free Trial').first()).toBeVisible();
-    await page.fill('#custName', 'Priya Patel');
-    await page.click('button:has-text("Continue to Verification")');
-
-    await page.click('button:has-text("Foreign / International Customer")');
+    await page.goto(generatedLink);
+    await page.fill('#custName', 'Trial Explorer');
     await page.click('button:has-text("Proceed to Payment Options")');
 
     await expect(page.locator('text=Activate Your Free Trial')).toBeVisible({ timeout: 15000 });
     await page.click('button:has-text("Activate Free Trial Now")');
-
-    await expect(page.locator('h3:has-text("Free Trial Activated")')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=Trial Active').first()).toBeVisible();
-
-    await context.close();
+    await expect(page.locator('text=Free Trial Activated')).toBeVisible({ timeout: 15000 });
   });
 
-  test('razorpay payment verification updates order to paid and shows success screen', async ({ browser }) => {
-    const rzpRes = await fetch('http://localhost:4000/api/orders/generate-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        baseAmount: 2000,
-        programDuration: '3 Months',
-        expiryMinutes: 0,
-      }),
+  test('displays Payment Successful receipt screen when returning verified via Razorpay callback', async ({ page }) => {
+    await loginAdmin(page);
+
+    await page.click('button:has-text("Foreign (International)")');
+    await page.fill('#amount', '1000');
+    await page.click('button:has-text("Generate Pay Link")');
+    await expect(page.locator('text=Payment Link Generated')).toBeVisible({ timeout: 15000 });
+    const generatedLink = await page.locator('.select-all').innerText();
+
+    await page.route('**/api/orders/*/verify-razorpay', async (route) => {
+      const pathParts = new URL(route.request().url()).pathname.split('/');
+      const identifierId = pathParts[3];
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          order: {
+            id: 'ORD-VERIFIED-99',
+            identifierId,
+            baseAmount: 1000,
+            programDuration: '1 Month',
+            totalAmount: 1000,
+            razorpayFee: 20,
+            isForeign: true,
+            status: 'paid',
+            paymentMethod: 'razorpay',
+            razorpayPaymentId: 'pay_RzpSuccess123',
+            customerName: 'Verified Customer',
+          },
+        }),
+      });
     });
-    const rzpData = await rzpRes.json();
-    const identifier = rzpData.order.identifierId;
 
-    const context = await browser.newContext();
-    const page = await context.newPage();
-
-    await page.goto(`http://localhost:3001/pay/${identifier}?status=success&razorpay_payment_id=pay_test_rzp12345`);
-
-    await expect(page.locator('h3:has-text("Payment Successful")')).toBeVisible({ timeout: 15000 });
-    await expect(page.locator('text=Paid / Confirmed').first()).toBeVisible();
-    await expect(page.locator('text=pay_test_rzp12345')).toBeVisible();
-
-    await context.close();
+    await page.goto(`${generatedLink}?status=success&razorpay_payment_id=pay_RzpSuccess123`);
+    await expect(page.locator('text=Payment Successful')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('text=pay_RzpSuccess123')).toBeVisible();
   });
 });

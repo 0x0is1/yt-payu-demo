@@ -1,43 +1,53 @@
-import * as React from 'react';
-import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+'use client';
 
-export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+import type { CSSProperties, ReactNode } from 'react';
+import { Paper } from '@mantine/core';
+import { neutral, semantic } from '../../styles/tokens';
+
+type Padding = 'none' | 'sm' | 'md' | 'lg';
+type Variant = 'default' | 'flat' | 'alert-danger' | 'alert-warn' | 'alert-success' | 'alert-info';
+
+const PAD: Record<Padding, number> = { none: 0, sm: 12, md: 16, lg: 24 };
+const ACCENT: Record<Exclude<Variant, 'default' | 'flat'>, { border: string; bg: string }> = {
+  'alert-danger': { border: '#fca5a5', bg: semantic.dangerLight },
+  'alert-warn': { border: '#fcd34d', bg: semantic.warningLight },
+  'alert-success': { border: '#86efac', bg: semantic.successLight },
+  'alert-info': { border: '#93c5fd', bg: semantic.infoLight },
+};
+
+export function Card({
+  children,
+  padding = 'md',
+  variant = 'default',
+  className = '',
+  style,
+  onClick,
+}: {
+  children: ReactNode;
+  padding?: Padding;
+  variant?: Variant;
+  className?: string;
+  style?: CSSProperties;
+  onClick?: () => void;
+}) {
+  const alertStyle = variant !== 'default' && variant !== 'flat' ? ACCENT[variant] : undefined;
+
   return (
-    <div
-      className={twMerge(clsx('rounded-lg border border-slate-200 bg-white shadow-sm', className))}
-      {...props}
-    />
-  );
-}
-
-export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div className={twMerge(clsx('flex flex-col space-y-1.5 p-6', className))} {...props} />
-  );
-}
-
-export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
-  return (
-    <h3
-      className={twMerge(clsx('text-lg font-semibold leading-none tracking-tight text-slate-900', className))}
-      {...props}
-    />
-  );
-}
-
-export function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
-  return (
-    <p className={twMerge(clsx('text-sm text-slate-500', className))} {...props} />
-  );
-}
-
-export function CardContent({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={twMerge(clsx('p-6 pt-0', className))} {...props} />;
-}
-
-export function CardFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div className={twMerge(clsx('flex items-center p-6 pt-0 mt-4', className))} {...props} />
+    <Paper
+      className={className}
+      withBorder={variant !== 'flat'}
+      radius="md"
+      shadow={variant === 'flat' ? undefined : 'xs'}
+      style={{
+        borderColor: alertStyle ? alertStyle.border : neutral.border,
+        backgroundColor: alertStyle ? alertStyle.bg : neutral.surface,
+        cursor: onClick ? 'pointer' : undefined,
+        ...style,
+      }}
+      p={PAD[padding]}
+      onClick={onClick}
+    >
+      {children}
+    </Paper>
   );
 }

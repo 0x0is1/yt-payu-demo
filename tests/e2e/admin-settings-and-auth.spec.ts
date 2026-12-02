@@ -19,8 +19,7 @@ test.describe('Admin Login & Merchant Settings Verification', () => {
     await page.click('button:has-text("Test Razorpay Connection")');
     await expect(page.locator('text=Razorpay API connectivity verified successfully')).toBeVisible({ timeout: 15000 });
 
-    await page.click('button:has-text("Test Geocoding Service")');
-    await expect(page.locator('text=Geocoding service reachable')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#default-gst-rate')).toHaveValue('5');
 
     await page.fill('#merchant-name', 'PayU Elite Merchant Flagship');
     await page.click('button:has-text("Save Settings")');

@@ -1,7 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { useGeolocationState } from './GeolocationContext';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 export interface OrderData {
   id: string;
@@ -14,29 +13,28 @@ export interface OrderData {
   sgst: number;
   igst: number;
   totalAmount: number;
-  customerName?: string | null;
-  customerEmail?: string | null;
-  customerPhone?: string | null;
-  addressLine?: string | null;
-  city?: string | null;
-  state?: string | null;
-  country?: string | null;
-  isForeign?: boolean | null;
-  nationality?: string | null;
-  status: string;
-  paymentMethod?: string | null;
-  razorpayPaymentLinkId?: string | null;
-  razorpayPaymentLinkUrl?: string | null;
-  razorpayPaymentId?: string | null;
   razorpayFee?: number | null;
-  upiTransactionId?: string | null;
-  bankReferenceId?: string | null;
-  expiresAt?: string | null;
+  customerName: string | null;
+  customerEmail: string | null;
+  customerPhone: string | null;
+  addressLine: string | null;
+  city: string | null;
+  country: string | null;
+  isForeign: boolean | null;
+  nationality: string | null;
+  status: string;
+  paymentMethod: string | null;
+  razorpayOrderId: string | null;
+  razorpayPaymentId: string | null;
+  upiTransactionId: string | null;
+  bankReferenceId: string | null;
+  expiresAt: string | null;
 }
 
 export interface PricingData {
   baseAmount: number;
   gstRate: number;
+  gstAmount: number;
   cgst: number;
   sgst: number;
   igst: number;
@@ -45,34 +43,24 @@ export interface PricingData {
   razorpayTotal: number;
   isForeign: boolean;
   isFreeTrial: boolean;
-  taxType: string;
+  taxType: 'free_trial' | 'flat_gst' | 'export_zero_gst';
   availableMethods: ('razorpay' | 'upi' | 'bank_transfer')[];
-}
-
-export interface RazorpaySessionResult {
-  orderId?: string;
-  keyId?: string;
-  amount?: number;
-  paymentLinkUrl?: string;
 }
 
 export type CheckoutStep =
   | 'loading'
   | 'expired'
   | 'customer_details'
-  | 'location_gate'
-  | 'address_review'
   | 'payment_selection'
   | 'verifying_payment'
   | 'success';
 
 interface CheckoutContextType {
-  identifierId: string;
   order: OrderData | null;
   pricing: PricingData | null;
   step: CheckoutStep;
   merchantUpiId: string;
-  merchantState: string;
+  merchantName: string;
   bankAccountNumber: string;
   bankIfsc: string;
   bankAccountName: string;
@@ -81,14 +69,28 @@ interface CheckoutContextType {
   error: string | null;
   verificationError: string | null;
   setStep: (step: CheckoutStep) => void;
-  fetchOrder: () => Promise<void>;
-  updatePricing: (state?: string, country?: string, isForeign?: boolean) => Promise<void>;
-  submitCustomer: (data: any) => Promise<boolean>;
-  initiateRazorpayPayment: () => Promise<RazorpaySessionResult>;
-  verifyRazorpayPayment: (paymentIdParam?: string, orderIdParam?: string, signatureParam?: string) => Promise<boolean>;
+  updatePricing: (isForeign: boolean) => Promise<void>;
+  submitCustomer: (payload: {
+    customerName: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    isForeign: boolean;
+  }) => Promise<boolean>;
+  initiateRazorpayPayment: () => Promise<{
+    paymentLinkUrl?: string;
+    orderId?: string;
+    keyId?: string;
+    amount?: number;
+  }>;
+  verifyRazorpayPayment: (
+    paymentId?: string,
+    razorpayOrderId?: string,
+    signature?: string
+  ) => Promise<boolean>;
   submitUpiPaid: () => Promise<boolean>;
   submitBankPaid: (bankReferenceId?: string) => Promise<boolean>;
   activateTrial: () => Promise<boolean>;
+  refreshOrder: () => Promise<void>;
 }
 
 const CheckoutContext = createContext<CheckoutContextType | undefined>(undefined);
@@ -103,66 +105,89 @@ export function CheckoutProvider({
   const [order, setOrder] = useState<OrderData | null>(null);
   const [pricing, setPricing] = useState<PricingData | null>(null);
   const [step, setStep] = useState<CheckoutStep>('loading');
-  const [merchantUpiId, setMerchantUpiId] = useState<string>('payu-demo@okhdfcbank');
-  const [merchantState, setMerchantState] = useState<string>('Karnataka');
-  const [bankAccountNumber, setBankAccountNumber] = useState<string>('919876543210');
-  const [bankIfsc, setBankIfsc] = useState<string>('HDFC0001234');
-  const [bankAccountName, setBankAccountName] = useState<string>('PayU Merchant Store Private Limited');
-  const [bankName, setBankName] = useState<string>('HDFC Bank');
-  const [loading, setLoading] = useState<boolean>(true);
+  const [merchantUpiId, setMerchantUpiId] = useState('payu-demo@okhdfcbank');
+  const [merchantName, setMerchantName] = useState('PayLink Merchant');
+  const [bankAccountNumber, setBankAccountNumber] = useState('919876543210');
+  const [bankIfsc, setBankIfsc] = useState('HDFC0001234');
+  const [bankAccountName, setBankAccountName] = useState('PayLink Merchant');
+  const [bankName, setBankName] = useState('HDFC Bank');
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
 
-  const { status: geoStatus, location } = useGeolocationState();
-
-  const fetchConfig = useCallback(async () => {
-    try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-      const res = await fetch(`${backendUrl}/api/config`);
-      const data = await res.json();
-      if (data.merchantUpiId) setMerchantUpiId(data.merchantUpiId);
-      if (data.merchantState) setMerchantState(data.merchantState);
-      if (data.bankAccountNumber) setBankAccountNumber(data.bankAccountNumber);
-      if (data.bankIfsc) setBankIfsc(data.bankIfsc);
-      if (data.bankAccountName) setBankAccountName(data.bankAccountName);
-      if (data.bankName) setBankName(data.bankName);
-    } catch {}
-  }, []);
+  const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
 
   const updatePricing = useCallback(
-    async (stateParam?: string, countryParam?: string, isForeignParam?: boolean) => {
+    async (isForeignVal: boolean) => {
       try {
-        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
         const res = await fetch(`${backendUrl}/api/orders/${identifierId}/calculate-pricing`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            state: stateParam,
-            country: countryParam,
-            isForeign: isForeignParam,
+            country: isForeignVal ? 'International' : 'India',
+            isForeign: isForeignVal,
           }),
         });
         const data = await res.json();
         if (data.success && data.pricing) {
           setPricing(data.pricing);
         }
-      } catch (err: any) {
-        setError(err.message || 'Failed to calculate live pricing');
-      }
+      } catch {}
     },
-    [identifierId]
+    [backendUrl, identifierId]
   );
 
-  const fetchOrder = useCallback(async () => {
+  const verifyRazorpayPayment = useCallback(
+    async (paymentId?: string, razorpayOrderId?: string, signature?: string): Promise<boolean> => {
+      setStep('verifying_payment');
+      setVerificationError(null);
+      try {
+        const res = await fetch(`${backendUrl}/api/orders/${identifierId}/verify-razorpay`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            razorpay_payment_id: paymentId,
+            razorpay_order_id: razorpayOrderId,
+            razorpay_signature: signature,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success && data.order) {
+          setOrder(data.order);
+          setStep('success');
+          return true;
+        }
+        setVerificationError(data.error || 'Payment verification pending or failed. Please try again.');
+        return false;
+      } catch (err: any) {
+        setVerificationError(err.message || 'Network error while verifying payment.');
+        return false;
+      }
+    },
+    [backendUrl, identifierId]
+  );
+
+  const refreshOrder = useCallback(async () => {
     try {
       setLoading(true);
-      setError(null);
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-      const res = await fetch(`${backendUrl}/api/orders/${identifierId}`);
-      const data = await res.json();
+      const [configRes, orderRes] = await Promise.all([
+        fetch(`${backendUrl}/api/config`),
+        fetch(`${backendUrl}/api/orders/${identifierId}`),
+      ]);
 
-      if (!res.ok || !data.success) {
-        setError(data?.error || 'Payment request not found or expired');
+      if (configRes.ok) {
+        const cfg = await configRes.json();
+        if (cfg.merchantUpiId) setMerchantUpiId(cfg.merchantUpiId);
+        if (cfg.merchantName) setMerchantName(cfg.merchantName);
+        if (cfg.bankAccountNumber) setBankAccountNumber(cfg.bankAccountNumber);
+        if (cfg.bankIfsc) setBankIfsc(cfg.bankIfsc);
+        if (cfg.bankAccountName) setBankAccountName(cfg.bankAccountName);
+        if (cfg.bankName) setBankName(cfg.bankName);
+      }
+
+      const data = await orderRes.json();
+      if (!orderRes.ok || !data.success) {
+        setError(data.error || 'Payment link not found or invalid');
         setLoading(false);
         return;
       }
@@ -170,174 +195,108 @@ export function CheckoutProvider({
       const fetchedOrder: OrderData = data.order;
       setOrder(fetchedOrder);
 
-      if (fetchedOrder.status === 'paid') {
+      await updatePricing(Boolean(fetchedOrder.isForeign));
+
+      const params =
+        typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const returnStatus = params?.get('status');
+      const rzpPaymentId = params?.get('razorpay_payment_id') || undefined;
+      const rzpOrderId = params?.get('razorpay_order_id') || undefined;
+      const rzpSignature = params?.get('razorpay_signature') || undefined;
+      const isAlreadySettled =
+        fetchedOrder.status === 'paid' ||
+        fetchedOrder.status === 'trial_active' ||
+        fetchedOrder.status === 'upi_marked_paid' ||
+        fetchedOrder.status === 'upi_claimed' ||
+        fetchedOrder.status === 'bank_marked_paid' ||
+        fetchedOrder.status === 'bank_claimed';
+
+      if (isAlreadySettled) {
         setStep('success');
-        setLoading(false);
-        return;
-      }
-
-      const isExpired = fetchedOrder.expiresAt
-        ? new Date(fetchedOrder.expiresAt).getTime() < Date.now()
-        : false;
-
-      if (data.isExpired || isExpired || fetchedOrder.status === 'expired') {
+      } else if (returnStatus === 'success' || rzpPaymentId) {
+        await verifyRazorpayPayment(rzpPaymentId, rzpOrderId, rzpSignature);
+      } else if (data.isExpired || fetchedOrder.status === 'expired') {
         setStep('expired');
-        setLoading(false);
-        return;
-      }
-
-      if (typeof window !== 'undefined') {
-        const urlParams = new URLSearchParams(window.location.search);
-        const hasPaymentParams =
-          urlParams.get('status') === 'success' ||
-          Boolean(urlParams.get('razorpay_payment_id')) ||
-          urlParams.get('razorpay_payment_link_status') === 'paid';
-        if (hasPaymentParams) {
-          setLoading(false);
-          return;
-        }
-      }
-
-      await updatePricing(fetchedOrder.state || undefined, fetchedOrder.country || undefined, fetchedOrder.isForeign || false);
-
-      const hasCustomerInfo = Boolean(fetchedOrder.customerName && fetchedOrder.customerName.trim().length > 0);
-      if (!hasCustomerInfo) {
-        setStep('customer_details');
       } else {
-        setStep('location_gate');
+        setStep('customer_details');
       }
     } catch (err: any) {
-      setError(err.message || 'Error loading order');
+      setError(err.message || 'Failed to load payment link');
     } finally {
       setLoading(false);
     }
-  }, [identifierId, updatePricing]);
+  }, [backendUrl, identifierId, updatePricing, verifyRazorpayPayment]);
 
   useEffect(() => {
-    fetchConfig();
-    fetchOrder();
-  }, [fetchConfig, fetchOrder]);
+    refreshOrder();
+  }, [refreshOrder]);
 
-  const verifyRazorpayPayment = useCallback(
-    async (paymentIdParam?: string, orderIdParam?: string, signatureParam?: string): Promise<boolean> => {
-      try {
-        setVerificationError(null);
-        setStep('verifying_payment');
-        const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-        const res = await fetch(`${backendUrl}/api/orders/${identifierId}/verify-razorpay`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            paymentId: paymentIdParam || undefined,
-            orderId: orderIdParam || undefined,
-            signature: signatureParam || undefined,
-          }),
-        });
-        const data = await res.json();
-        if (data.success && data.order && data.order.status === 'paid') {
-          setOrder(data.order);
-          setStep('success');
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', window.location.pathname);
-          }
-          return true;
-        }
-
-        for (let attempt = 1; attempt <= 4; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          const checkRes = await fetch(`${backendUrl}/api/orders/${identifierId}`);
-          const checkData = await checkRes.json();
-          if (checkData.success && checkData.order && checkData.order.status === 'paid') {
-            setOrder(checkData.order);
-            setStep('success');
-            if (typeof window !== 'undefined') {
-              window.history.replaceState({}, '', window.location.pathname);
-            }
-            return true;
-          }
-        }
-
-        setVerificationError('Gateway verification is pending. If money was debited, your enrollment will be confirmed shortly.');
-        return false;
-      } catch (err: any) {
-        setVerificationError(err.message || 'Error communicating with verification gateway');
-        return false;
-      }
-    },
-    [identifierId]
-  );
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
-      const isSuccess = urlParams.get('status') === 'success';
-      const paymentId = urlParams.get('razorpay_payment_id');
-      const orderId = urlParams.get('razorpay_order_id');
-      const signature = urlParams.get('razorpay_signature');
-      const linkStatus = urlParams.get('razorpay_payment_link_status');
-      if (isSuccess || paymentId || linkStatus === 'paid') {
-        verifyRazorpayPayment(paymentId || undefined, orderId || undefined, signature || undefined);
-      }
-    }
-  }, [identifierId, verifyRazorpayPayment]);
-
-  useEffect(() => {
-    if (step === 'location_gate' && geoStatus === 'granted' && location) {
-      updatePricing(location.state, location.country, location.isForeign);
-      setStep('address_review');
-    }
-  }, [step, geoStatus, location, updatePricing]);
-
-  const submitCustomer = async (data: any): Promise<boolean> => {
+  const submitCustomer = async (payload: {
+    customerName: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    isForeign: boolean;
+  }): Promise<boolean> => {
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/orders/${identifierId}/customer-details`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          customerName: payload.customerName,
+          customerEmail: payload.customerEmail || undefined,
+          customerPhone: payload.customerPhone || undefined,
+          country: payload.isForeign ? 'International' : 'India',
+          isForeign: payload.isForeign,
+          nationality: payload.isForeign ? 'Foreign' : 'Indian',
+        }),
       });
-      const resData = await res.json();
-      if (resData.success) {
-        setOrder(resData.order);
-        if (resData.pricing) setPricing(resData.pricing);
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setOrder(data.order);
+        if (data.pricing) {
+          setPricing(data.pricing);
+        }
+        setStep('payment_selection');
         return true;
       }
+      setError(data.error || 'Failed to save customer details');
       return false;
-    } catch {
+    } catch (err: any) {
+      setError(err.message);
       return false;
     }
   };
 
-  const initiateRazorpayPayment = async (): Promise<RazorpaySessionResult> => {
-    try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
-      const res = await fetch(`${backendUrl}/api/orders/${identifierId}/razorpay-link`, {
-        method: 'POST',
-      });
-      const data = await res.json();
-      if (data.success) {
-        return {
-          orderId: data.orderId,
-          keyId: data.keyId,
-          amount: data.amount,
-          paymentLinkUrl: data.paymentLinkUrl,
-        };
-      }
-      throw new Error(data?.error || 'Failed to initialize Razorpay checkout session');
-    } catch (err: any) {
-      throw err;
+  const initiateRazorpayPayment = async (): Promise<{
+    paymentLinkUrl?: string;
+    orderId?: string;
+    keyId?: string;
+    amount?: number;
+  }> => {
+    const res = await fetch(`${backendUrl}/api/orders/${identifierId}/razorpay-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to create Razorpay checkout session');
     }
+    return {
+      paymentLinkUrl: data.paymentLinkUrl,
+      orderId: data.orderId,
+      keyId: data.keyId,
+      amount: data.amount,
+    };
   };
 
   const submitUpiPaid = async (): Promise<boolean> => {
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/orders/${identifierId}/mark-upi-paid`, {
         method: 'POST',
       });
       const data = await res.json();
-      if (data.success) {
-        if (data.order) setOrder(data.order);
+      if (res.ok && data.success) {
+        setOrder(data.order);
         setStep('success');
         return true;
       }
@@ -349,15 +308,14 @@ export function CheckoutProvider({
 
   const submitBankPaid = async (bankReferenceId?: string): Promise<boolean> => {
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/orders/${identifierId}/mark-bank-paid`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bankReferenceId }),
+        body: JSON.stringify({ bankReferenceId: bankReferenceId || undefined }),
       });
       const data = await res.json();
-      if (data.success) {
-        if (data.order) setOrder(data.order);
+      if (res.ok && data.success) {
+        setOrder(data.order);
         setStep('success');
         return true;
       }
@@ -369,13 +327,12 @@ export function CheckoutProvider({
 
   const activateTrial = async (): Promise<boolean> => {
     try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:4000';
       const res = await fetch(`${backendUrl}/api/orders/${identifierId}/activate-trial`, {
         method: 'POST',
       });
       const data = await res.json();
-      if (data.success) {
-        if (data.order) setOrder(data.order);
+      if (res.ok && data.success) {
+        setOrder(data.order);
         setStep('success');
         return true;
       }
@@ -388,12 +345,11 @@ export function CheckoutProvider({
   return (
     <CheckoutContext.Provider
       value={{
-        identifierId,
         order,
         pricing,
         step,
         merchantUpiId,
-        merchantState,
+        merchantName,
         bankAccountNumber,
         bankIfsc,
         bankAccountName,
@@ -402,7 +358,6 @@ export function CheckoutProvider({
         error,
         verificationError,
         setStep,
-        fetchOrder,
         updatePricing,
         submitCustomer,
         initiateRazorpayPayment,
@@ -410,6 +365,7 @@ export function CheckoutProvider({
         submitUpiPaid,
         submitBankPaid,
         activateTrial,
+        refreshOrder,
       }}
     >
       {children}
@@ -418,9 +374,7 @@ export function CheckoutProvider({
 }
 
 export function useCheckoutSession() {
-  const context = useContext(CheckoutContext);
-  if (!context) {
-    throw new Error('useCheckoutSession must be used within CheckoutProvider');
-  }
-  return context;
+  const ctx = useContext(CheckoutContext);
+  if (!ctx) throw new Error('useCheckoutSession must be used inside CheckoutProvider');
+  return ctx;
 }
